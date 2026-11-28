@@ -125,26 +125,25 @@ def test_a_rewrite_that_is_still_unsupported_gives_the_limit_answer_final_and_re
 
 
 def _quarter_rows():
-    """The draft's table rows, built from the fixture's own quarterly statements (revenue, operating income, net
-    income) as margins. Percent figures are not tested by the grounding check, and the page's context reaches the
-    server as compact JSON whose integer lists the evidence reader cannot separate (it strips commas, so
-    "[32000000000,27000000000]" reads as one number); a dollar table would not ground here. The one money sentence
-    below is the only statement removed, and the note's count is the self check."""
-    q = statements_payload()["company"]["financials"]
-    rows = []
-    for i, end in enumerate(q["quarterly_periods"][:5]):
+    """The draft's table rows, built from the fixture's own quarterly statements as dollars, so every row grounds.
+    (The page's context reaches the server as compact JSON; until the evidence reader parsed JSON, the integer lists
+    in it read as one number and a dollar table could not ground here. The one money sentence below is the only
+    statement removed, and the note's count is the self check. Capital spending is left out of the table: the fixture
+    holds it as negative numbers and the figure check matches "$3.00B" only to a positive number.)"""
+    c = statements_payload()["company"]["financials"]
+    cash, rows = c["quarterly_cash"], []
+    for i, end in enumerate(c["quarterly_periods"][:5]):
         fy = int(end[:4]) + (1 if end[5:7] == "12" else 0)
         qn = {"12": 1, "03": 2, "06": 3, "09": 4}[end[5:7]]
-        rev = q["quarterly"]["revenue"][i]
-        rows.append("| Q{} FY{} | {:.1f}% | {:.1f}% |".format(qn, str(fy)[2:], 100 * q["quarterly"]["operating_income"][i] / rev,
-                                                              100 * q["quarterly"]["net_income"][i] / rev))
+        money = lambda key: "${:.2f}B".format(abs(cash[key][i]) / 1e9)
+        rows.append("| Q{} FY{} | {} | {} |".format(qn, str(fy)[2:], money("operating_cash_flow"), money("free_cash_flow")))
     return rows
 
 
-TRIM_DRAFT = ("For AAPL, margins by quarter, from the page.\n\n"
-              "| Quarter | Operating margin | Net margin |\n|---|---|---|\n"
+TRIM_DRAFT = ("For AAPL, Q4 FY26 operating cash flow was $32.00B.\n\n"
+              "| Quarter | Operating cash flow | Free cash flow |\n|---|---|---|\n"
               + "\n".join(_quarter_rows()) + "\n\nNext year it will earn $412.50 a share.\n\n"
-              "Margins held up across the quarters shown.\n\n\u2192 What drove the change?")
+              "Cash conversion held up across the quarters shown.\n\n\u2192 What drove the change?")
 
 
 def test_a_trimmed_answer_keeps_its_table_final_and_reopened(chrome, server, stub):
@@ -162,8 +161,8 @@ def test_a_trimmed_answer_keeps_its_table_final_and_reopened(chrome, server, stu
         assert got["tables"] == 1 and got["emptyTables"] == 0
         assert got["headRows"] == [1] and got["bodyRows"] == [5]
         assert "does not carry some of the figures" not in got["text"]
-        assert "$412.50" not in got["text"] and "Margins held up" in got["text"]
-        assert len(got["botTables"][0]) == 6 and got["botTables"][0][0] == ["Quarter", "Operating margin", "Net margin"]
+        assert "$412.50" not in got["text"] and "Cash conversion held up" in got["text"]
+        assert len(got["botTables"][0]) == 6 and got["botTables"][0][0] == ["Quarter", "Operating cash flow", "Free cash flow"]
         page.reload(wait_until="domcontentloaded")
         page.wait_for_selector("[data-v2-account].avatar")
         page.click(".topbar-milo")
