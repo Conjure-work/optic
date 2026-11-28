@@ -158,12 +158,26 @@ def tornado(base: Dict[str, Any], drivers: Dict[str, Any], rate: float, center: 
     return bars
 
 
+def pct1(x: float) -> str:
+    """A fraction as a percentage with one decimal. A value that rounds to zero prints "0.0%": "{:.1%}" keeps the
+    sign of a tiny negative and the audit found "-0.0%" in live text."""
+    s = "{:.1%}".format(x)
+    return "0.0%" if s == "-0.0%" else s
+
+
+def shown(x: float) -> float:
+    """The percentage a reader sees, to the displayed decimal, so direction and equality are decided on it."""
+    return round(x * 100.0, 1) + 0.0
+
+
 def _path_to_long_run(y1: float, long_run: float) -> str:
     """The phrase for how growth travels from the first year to the long-run rate; "fading" is wrong when
-    the first year sits below it (the price can imply a loss), so the verb follows the direction."""
-    if abs(y1 - long_run) <= 1e-6:
+    the first year sits below it (the price can imply a loss), so the verb follows the direction. Decided at
+    the displayed precision: 4.68% and 4.72% both read 4.7%, and a direction between two equal figures is false."""
+    a, b = shown(y1), shown(long_run)
+    if a == b:
         return "held at the long-run rate"
-    return ("fading" if y1 > long_run else "rising") + " to the long-run rate"
+    return ("fading" if a > b else "rising") + " to the long-run rate"
 
 
 def reverse_dcf(base: Dict[str, Any], drivers: Dict[str, Any], rate: float) -> Dict[str, Any]:
@@ -197,10 +211,10 @@ def reverse_dcf(base: Dict[str, Any], drivers: Dict[str, Any], rate: float) -> D
             "key": "growth", "label": "Revenue growth",
             "value": d["growth"]["y1"], "shift": x, "implied_cagr": cagr,
             "base_cagr": (engine.run_dcf(base, drivers, rate)["rows"][-1]["revenue"] / base["revenue"]) ** (1.0 / n) - 1.0,
-            "text": ("The price implies first-year growth of {:.1%} ({} as in the "
-                     "base case), or {:.1%} a year compounded over {} years.".format(
-                         d["growth"]["y1"], _path_to_long_run(d["growth"]["y1"], drivers["terminal"]["growth"]),
-                         cagr, n)),
+            "text": ("The price implies first-year growth of {} ({} as in the "
+                     "base case), or {} a year compounded over {} years.".format(
+                         pct1(d["growth"]["y1"]), _path_to_long_run(d["growth"]["y1"], drivers["terminal"]["growth"]),
+                         pct1(cagr), n)),
             "held": held_all})
     else:
         out["solves"].append({"key": "growth", "label": "Revenue growth", "value": None,
@@ -214,8 +228,8 @@ def reverse_dcf(base: Dict[str, Any], drivers: Dict[str, Any], rate: float) -> D
     m = engine.solve(margin, price, -0.20, 0.90)
     out["solves"].append({
         "key": "margin", "label": "Target operating margin", "value": m,
-        "text": ("The price implies operating margins settling at {:.1%} (base case {:.1%}).".format(
-            m, drivers["margin"]["target"]) if m is not None else
+        "text": ("The price implies operating margins settling at {} (base case {}).".format(
+            pct1(m), pct1(drivers["margin"]["target"])) if m is not None else
             "No operating margin up to 90% reaches the price with the other assumptions held."),
         "held": "revenue growth, the discount rate, terminal growth, capex, working capital and taxes"})
 
@@ -225,8 +239,8 @@ def reverse_dcf(base: Dict[str, Any], drivers: Dict[str, Any], rate: float) -> D
     r = engine.solve(discount, price, lo, 0.40)
     out["solves"].append({
         "key": "wacc", "label": "Implied return", "value": r,
-        "text": ("At today's price, the base-case cash flows return {:.1%} a year (the discount rate "
-                 "that equates them to the price), against a cost of capital of {:.1%}.".format(r, rate)
+        "text": ("At today's price, the base-case cash flows return {} a year (the discount rate "
+                 "that equates them to the price), against a cost of capital of {}.".format(pct1(r), pct1(rate))
                  if r is not None else "No discount rate in range equates the base-case cash flows to "
                                        "the price."),
         "held": "every cash-flow assumption"})

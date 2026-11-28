@@ -44,9 +44,12 @@ export function rememberEdits(sym, e) {
 
 /* ---------------- formatting: a model value is an estimate, so the headline rounds it ---------------- */
 const has = (v) => v !== null && v !== undefined && !Number.isNaN(v) && v !== '';
-export const pct = (x, d = 1) => (has(x) ? `${(x * 100).toFixed(d)}%` : 'n/a');
-export const signedPct = (x, d = 0) => (has(x) ? `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(d)}%` : 'n/a');
-export const pts = (x, d = 1) => (has(x) ? `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(d)} pts` : 'n/a');
+// A value that rounds to zero prints without a minus: toFixed keeps the sign of -0.0004 and the audit found "-0.0%".
+// signedPct and pts print "+0.0" for it, the sign they already give an exact zero.
+const unsign = (str) => (/^-0(\.0+)?$/.test(str) ? str.slice(1) : str);
+export const pct = (x, d = 1) => (has(x) ? `${unsign((x * 100).toFixed(d))}%` : 'n/a');
+export const signedPct = (x, d = 0) => { if (!has(x)) return 'n/a'; const t = Math.abs(x * 100).toFixed(d); return `${x >= 0 || Number(t) === 0 ? '+' : '−'}${t}%`; };
+export const pts = (x, d = 1) => { if (!has(x)) return 'n/a'; const t = Math.abs(x * 100).toFixed(d); return `${x >= 0 || Number(t) === 0 ? '+' : '−'}${t} pts`; };
 export function money(v, ccy) {
   if (!has(v)) return 'n/a';
   const sym = !ccy || ccy === 'USD' ? '$' : '', a = Math.abs(v), body = a >= 100 ? num(a, 0) : a >= 10 ? num(a, 1) : num(a, 2);

@@ -986,20 +986,22 @@ def what_ifs(base: Dict[str, Any], drivers: Dict[str, Any], rate: float, center:
         v = analysis.per_share(base, d, w)
         out.append({"key": key, "label": label, "per_share": v,
                     "change": (v / center - 1.0) if (v is not None and center) else None})
+    # Both what-ifs are left out when the two figures are equal as printed (Ford: 4.68% and 4.72% both read
+    # 4.7%): the sentence would name a direction between equal numbers and the value change rounds to 0.0%.
     c = drivers["capex_pct"]
-    if abs(c["start"] - c["target"]) > 1e-6:
+    if analysis.shown(c["start"]) != analysis.shown(c["target"]):
         d = copy.deepcopy(drivers)
         d["capex_pct"]["target"] = c["start"]
         # The verb follows the direction: live, 1.9% to 2.2% read "easing", which is rising.
-        verb = "rising" if c["target"] > c["start"] else "easing"
-        add("capex_stays", "Capex stays at last year's {:.1%} of revenue instead of {} to {:.1%}".format(
-            c["start"], verb, c["target"]), d)
+        verb = "rising" if analysis.shown(c["target"]) > analysis.shown(c["start"]) else "easing"
+        add("capex_stays", "Capex stays at last year's {} of revenue instead of {} to {}".format(
+            analysis.pct1(c["start"]), verb, analysis.pct1(c["target"])), d)
     m = drivers["margin"]
-    if abs(m["start"] - m["target"]) > 1e-6:
+    if analysis.shown(m["start"]) != analysis.shown(m["target"]):
         d = copy.deepcopy(drivers)
         d["margin"]["target"] = m["start"]
-        add("margin_holds", "Operating margin holds at last year's {:.1%} instead of {:.1%}".format(
-            m["start"], m["target"]), d)
+        add("margin_holds", "Operating margin holds at last year's {} instead of {}".format(
+            analysis.pct1(m["start"]), analysis.pct1(m["target"])), d)
     if data:
         norms = [y["derived"].get("ebit_margin_normalized") for y in data["history"][:3]]
         norms = [x for x in norms if x is not None]
