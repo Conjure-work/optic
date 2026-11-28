@@ -4,6 +4,7 @@ Taking a statement out of an answer must leave an answer that still reads whole:
 and rows together, no table is left with no rows, no lead-in is left with nothing after it, and a heading is never
 left alone. Unit tests of `app/ai_policy.py` blocks, ground, repair, integrity, ground_note and limit_answer.
 """
+import json
 import re
 
 import pytest
@@ -116,13 +117,19 @@ def test_ground_note_counts_and_names_the_outcome(n, kind, start):
     assert len(note) < 260
 
 
-@pytest.mark.parametrize("kept", [[], ["Operating cash flow was $28.1 billion"], ["- one $1", "| Q4 | $2 |", "|---|---|"]])
+from tests.fixtures.milo_run1 import CASH, RAW
+
+
+@pytest.mark.parametrize("kept", [
+    [], "Operating cash flow was $28.1 billion", ["Operating cash flow was $28.1 billion"],
+    ["- one $1", "| Q4 | $2 |", "|---|---|"],
+    P.ground(RAW, json.dumps(CASH), [])["supported_blocks"]], ids=["empty", "string", "list", "stray_rows", "run1_blocks"])
 def test_the_limit_answer_reads_whole(kept):
     text = P.limit_answer(kept)
     assert P.integrity(text) == [], text
-    assert text.startswith("Optic's data behind this answer does not carry some of the figures this question asks for")
-    assert ("What the data does support:" in text) == bool(kept)
-    assert "|" not in text
+    assert text.startswith(P.LIMIT_PARTIAL_LEAD if kept else P.LIMIT_LEAD)
+    assert "What the data does support:" not in text
+    assert not ("$" in text and P.LIMIT_LEAD in text)
 
 
 def test_the_longest_set_of_notes_fits_what_the_page_stores():

@@ -14,7 +14,7 @@ import pytest
 
 from tests.e2e.conftest import make_account
 from tests.e2e.test_pass1_journeys import DESKTOP, open_page
-from tests.e2e.test_pass2_milo_view import PERIOD_KEY, route_statements
+from tests.e2e.test_pass2_milo_view import PERIOD_KEY, route_statements, statements_payload
 
 QUESTION = ("What were Apple's operating cash flow, capital spending and free cash flow in Q4 FY2026, and how did they "
             "compare with the previous four quarters? Show a table.")
@@ -46,8 +46,12 @@ def _ask_and_wait(page, server, stub):
 
 def _answer(page):
     return page.evaluate("""() => { const log = document.querySelector('.milo-log');
+      const bots = [...log.querySelectorAll('[data-v2-milo-i]')], last = bots[bots.length - 1] || log;
       return { text: log.innerText, tables: log.querySelectorAll('table').length, emptyTables: [...log.querySelectorAll('table')].filter(t => !t.querySelector('tbody tr')).length,
-               note: (log.querySelector('.milo-amended') || {}).textContent || '' }; }""")
+               note: (log.querySelector('.milo-amended') || {}).textContent || '',
+               botText: last.innerText, botTables: [...last.querySelectorAll('table')].map(t => [...t.querySelectorAll('tr')].map(r => [...r.children].map(c => c.textContent.trim()))),
+               headRows: [...last.querySelectorAll('table')].map(t => t.querySelectorAll('thead tr').length),
+               bodyRows: [...last.querySelectorAll('table')].map(t => t.querySelectorAll('tbody tr').length) }; }""")
 
 
 def _no_fragments(got):
@@ -115,6 +119,60 @@ def test_a_rewrite_that_is_still_unsupported_gives_the_limit_answer_final_and_re
         again = _answer(page)
         assert again["note"] == got["note"] and "does not carry some of the figures" in again["text"]
         _no_fragments(again)
+        assert not page.errors
+    finally:
+        ctx.close()
+
+
+def _quarter_rows():
+    """The draft's table rows, built from the fixture's own quarterly statements (revenue, operating income, net
+    income) as margins. Percent figures are not tested by the grounding check, and the page's context reaches the
+    server as compact JSON whose integer lists the evidence reader cannot separate (it strips commas, so
+    "[32000000000,27000000000]" reads as one number); a dollar table would not ground here. The one money sentence
+    below is the only statement removed, and the note's count is the self check."""
+    q = statements_payload()["company"]["financials"]
+    rows = []
+    for i, end in enumerate(q["quarterly_periods"][:5]):
+        fy = int(end[:4]) + (1 if end[5:7] == "12" else 0)
+        qn = {"12": 1, "03": 2, "06": 3, "09": 4}[end[5:7]]
+        rev = q["quarterly"]["revenue"][i]
+        rows.append("| Q{} FY{} | {:.1f}% | {:.1f}% |".format(qn, str(fy)[2:], 100 * q["quarterly"]["operating_income"][i] / rev,
+                                                              100 * q["quarterly"]["net_income"][i] / rev))
+    return rows
+
+
+TRIM_DRAFT = ("For AAPL, margins by quarter, from the page.\n\n"
+              "| Quarter | Operating margin | Net margin |\n|---|---|---|\n"
+              + "\n".join(_quarter_rows()) + "\n\nNext year it will earn $412.50 a share.\n\n"
+              "Margins held up across the quarters shown.\n\n\u2192 What drove the change?")
+
+
+def test_a_trimmed_answer_keeps_its_table_final_and_reopened(chrome, server, stub):
+    """A stand-in model check: the scripted draft carries one unsupported sentence and the scripted rewrite is
+    still unsupported, so the answer is the draft less that sentence ("trimmed"), table whole."""
+    stub.reset("script")
+    stub.script = [TRIM_DRAFT, STILL_BAD]
+    _, jar = make_account(server)
+    ctx, page = open_page(chrome, server, level="advanced", viewport=DESKTOP, cookies=jar, store={PERIOD_KEY: "quarter"})
+    try:
+        _ask_and_wait(page, server, stub)
+        got = _answer(page)
+        assert "Milo removed 1 statement" in got["note"], got["note"]       # every table figure grounded
+        assert "kept the rest of the answer as written" in got["note"], got["note"]
+        assert got["tables"] == 1 and got["emptyTables"] == 0
+        assert got["headRows"] == [1] and got["bodyRows"] == [5]
+        assert "does not carry some of the figures" not in got["text"]
+        assert "$412.50" not in got["text"] and "Margins held up" in got["text"]
+        assert len(got["botTables"][0]) == 6 and got["botTables"][0][0] == ["Quarter", "Operating margin", "Net margin"]
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_selector("[data-v2-account].avatar")
+        page.click(".topbar-milo")
+        page.wait_for_selector("#milo-q")
+        _reopen(page)
+        again = _answer(page)
+        assert again["botText"] == got["botText"]
+        assert again["botTables"] == got["botTables"]
+        assert again["note"] == got["note"]
         assert not page.errors
     finally:
         ctx.close()
