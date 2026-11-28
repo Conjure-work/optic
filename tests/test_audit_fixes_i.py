@@ -50,3 +50,50 @@ def test_implied_growth_below_or_negative_rises(monkeypatch):
 
 def test_implied_growth_equal_is_held(monkeypatch):
     assert "(held at the long-run rate as in the base case)" in _growth_text(monkeypatch, 0.03, 0.03)
+
+
+# ---- round three: direction decided at the displayed precision, no negative zero ----
+def test_capex_equal_as_printed_is_left_out(monkeypatch):
+    monkeypatch.setattr(service.analysis, "per_share", lambda base, d, w=None: 10.0)
+    drivers = {"capex_pct": {"start": 0.0468, "target": 0.0472}, "margin": {"start": 0.2, "target": 0.2},
+               "terminal": {}}
+    out = service.what_ifs({}, copy.deepcopy(drivers), 0.08, 10.0)
+    assert "capex_stays" not in [w["key"] for w in out]
+
+
+def test_capex_one_displayed_step_still_worded(monkeypatch):
+    assert _label(0.0468, 0.0482, monkeypatch).endswith("instead of rising to 4.8%")
+    assert _label(0.0482, 0.0468, monkeypatch).endswith("instead of easing to 4.7%")
+
+
+def test_implied_growth_equal_as_printed_is_held(monkeypatch):
+    assert "(held at the long-run rate as in the base case)" in _growth_text(monkeypatch, 0.0468, 0.0472)
+    assert "(rising to" in _growth_text(monkeypatch, 0.0468, 0.0482)
+    assert "(fading to" in _growth_text(monkeypatch, 0.0482, 0.0468)
+
+
+def test_negative_zero_prints_as_zero(monkeypatch):
+    from app.valuation import analysis
+    assert analysis.pct1(-0.0004) == "0.0%" and analysis.pct1(-0.0123) == "-1.2%" and analysis.pct1(0.0004) == "0.0%"
+    assert "first-year growth of 0.0% (rising" in _growth_text(monkeypatch, -0.0004, 0.03)
+    assert "-0.0%" not in _growth_text(monkeypatch, -0.0004, 0.03)
+
+
+def test_dcf_js_formatters_never_print_negative_zero():
+    js = (ROOT / "static/v2/js/pages/dcf.js").read_text()
+    assert "const unsign = " in js
+    assert "Number(t) === 0 ? '+' : '−'" in js
+
+
+def test_dcf_js_formatters_evaluated_under_node():
+    import shutil, subprocess
+    node = shutil.which("node") or "/opt/homebrew/bin/node"
+    if not Path(node).exists():
+        import pytest
+        pytest.skip("node absent")
+    script = ("const f=require('fs').readFileSync(process.argv[1],'utf8');"
+              "const m=f.match(/const unsign[\\s\\S]*?export const pts[^\\n]*\\n/)[0].replace(/export /g,'');"
+              "const has=(v)=>v!==null&&v!==undefined&&!Number.isNaN(v)&&v!=='';"
+              "eval(m+';console.log([pct(-0.0004),signedPct(-0.0004,1),signedPct(-0.0123,1),signedPct(0.02,1),pts(-0.00001)].join(\"|\"))')")
+    out = subprocess.run([node, "-e", script, str(ROOT / "static/v2/js/pages/dcf.js")], capture_output=True, text=True, check=True).stdout.strip()
+    assert out == "0.0%|+0.0%|−1.2%|+2.0%|+0.0 pts"
