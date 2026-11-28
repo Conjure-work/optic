@@ -138,4 +138,12 @@ def test_the_instruction_and_the_prompt_say_it():
     assert "Do not repeat or quote any removed statement or any part of one" in ai._REWRITE_INSTRUCTION
     assert "never quote a wording you decided against" in " ".join(ai.FORMAT_PROMPT.split())
     for s in (ai._REWRITE_INSTRUCTION, ai.FORMAT_PROMPT):
-        assert "—" not in s and "–" not in s
+        assert chr(0x2014) not in s and chr(0x2013) not in s
+
+
+def test_a_run_of_figures_in_a_reason_is_not_an_echo_on_its_own():
+    # the reason lists the column's figures in order; a clean rewrite may list the same figures after one word
+    removed = [{"kind": "sentence", "text": "Margin rose steadily.",
+                "why": "the column runs 48.9%, 47.1%, 46.3%, 45.1%, 49.8%"}]
+    rewrite = "Operating margin runs 48.9%, 47.1%, 46.3%, 45.1%, 49.8% across the five quarters."
+    assert P.rewrite_echo(rewrite, removed, QUESTION) is None
