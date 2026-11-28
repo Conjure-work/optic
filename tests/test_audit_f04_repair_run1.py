@@ -252,7 +252,7 @@ def test_guards_leave_a_sentence_alone_when_the_row_or_column_is_not_certain(nam
     elif name == "negation":
         s = "Free cash flow was not the lowest of the five quarters."
     elif name == "four_quarters":
-        s = "Free cash flow was the lowest of the four quarters."
+        s = "Free cash flow was the second lowest of the four quarters."   # false, so only the count guard leaves it
     elif name == "holiday_subject":
         s = "The holiday quarter's free cash flow was the highest of the five quarters."
     elif name == "row_after_claim":
@@ -280,6 +280,18 @@ def test_guards_leave_a_sentence_alone_when_the_row_or_column_is_not_certain(nam
         assert g["removed"] == 1                      # the row, for its figure; never the sentence
     else:
         assert g["removed"] == 0
+
+
+def test_a_row_label_that_is_a_hedge_word_is_not_checked():
+    """The subject shape already leaves "if", "not" and "one of" alone; the hedge test is what stops a row labelled
+    "May" being read as a claim about it, and only a table with such a label can tell the two apart."""
+    table = "| Month | Free cash flow |\n|---|---|\n| Apr | $30.00B |\n| May | $10.00B |\n| Jun | $20.00B |"
+    data = "30000000000.0 10000000000.0 20000000000.0"
+    sentence = "May free cash flow was the second lowest of the three periods."
+    g = P.ground("Lead.\n\n" + table + "\n\n" + sentence, data, [], question="How was May?")
+    assert g["removed"] == 0
+    wrong = P.ground("Lead.\n\n" + table + "\n\nApr free cash flow was the second lowest of the three periods.", data, [])
+    assert wrong["removed_claims"] == 1, "the same table with a label that is not a hedge word is checked"
 
 
 RUN3 = ("For AAPL, Q4 FY26 (quarter ended Sep 30, 2026) operating cash flow was $28.1 billion. Capital spending was "
