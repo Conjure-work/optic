@@ -104,6 +104,13 @@ def test_guards_for_a_figure_subject():
     for table_, data, sentence in cases:
         g = _over(table_, sentence, data)
         assert g["removed"] == 0, (sentence, g["removed_items"])
+    # two cells that a coarsely written figure matches ($2.2B reads as $2.24B and $2.17B, which are not a near tie):
+    # the first hit would make "second lowest" false, so only the one-cell rule leaves it alone
+    cash = copy.deepcopy(CASH)
+    cash["quarters"][3]["capital_spending"] = 2170e6
+    cash["quarters"][3]["capital_expenditure"] = -2170e6
+    g = _over(T5.replace("$2.37B", "$2.17B"), "Capital spending of $2.2B was the second lowest of the five.", json.dumps(cash))
+    assert g["removed"] == 0, g["removed_items"]
     g = _over(T5, "Capital spending of $2.30B was the third lowest of the five.")
     assert g["removed"] == 1 and g["removed_claims"] == 0           # an unsupported figure, not a claim
 
@@ -154,6 +161,7 @@ def test_the_msft_opener_is_left_alone_and_why():
     ("K", "Revenue has not fallen in every quarter.", None),
     ("K", "The margin rose each quarter.", None),
     ("K", "Operating income and revenue rose each quarter.", None),
+    ("K", "Revenue fell each quarter, and operating income fell too.", None),
     ("K", "The operating margin rose.", None),
 ])
 def test_a_direction_over_a_span_is_read_against_the_column_in_time_order(kind, sentence, why):
