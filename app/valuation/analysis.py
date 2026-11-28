@@ -158,6 +158,14 @@ def tornado(base: Dict[str, Any], drivers: Dict[str, Any], rate: float, center: 
     return bars
 
 
+def _path_to_long_run(y1: float, long_run: float) -> str:
+    """The phrase for how growth travels from the first year to the long-run rate; "fading" is wrong when
+    the first year sits below it (the price can imply a loss), so the verb follows the direction."""
+    if abs(y1 - long_run) <= 1e-6:
+        return "held at the long-run rate"
+    return ("fading" if y1 > long_run else "rising") + " to the long-run rate"
+
+
 def reverse_dcf(base: Dict[str, Any], drivers: Dict[str, Any], rate: float) -> Dict[str, Any]:
     """What today's price implies, one assumption at a time.
 
@@ -189,8 +197,10 @@ def reverse_dcf(base: Dict[str, Any], drivers: Dict[str, Any], rate: float) -> D
             "key": "growth", "label": "Revenue growth",
             "value": d["growth"]["y1"], "shift": x, "implied_cagr": cagr,
             "base_cagr": (engine.run_dcf(base, drivers, rate)["rows"][-1]["revenue"] / base["revenue"]) ** (1.0 / n) - 1.0,
-            "text": ("The price implies first-year growth of {:.1%} (fading to the long-run rate as in the "
-                     "base case), or {:.1%} a year compounded over {} years.".format(d["growth"]["y1"], cagr, n)),
+            "text": ("The price implies first-year growth of {:.1%} ({} as in the "
+                     "base case), or {:.1%} a year compounded over {} years.".format(
+                         d["growth"]["y1"], _path_to_long_run(d["growth"]["y1"], drivers["terminal"]["growth"]),
+                         cagr, n)),
             "held": held_all})
     else:
         out["solves"].append({"key": "growth", "label": "Revenue growth", "value": None,
