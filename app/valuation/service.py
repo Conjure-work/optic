@@ -990,8 +990,10 @@ def what_ifs(base: Dict[str, Any], drivers: Dict[str, Any], rate: float, center:
     if abs(c["start"] - c["target"]) > 1e-6:
         d = copy.deepcopy(drivers)
         d["capex_pct"]["target"] = c["start"]
-        add("capex_stays", "Capex stays at last year's {:.1%} of revenue instead of easing to {:.1%}".format(
-            c["start"], c["target"]), d)
+        # The verb follows the direction: live, 1.9% to 2.2% read "easing", which is rising.
+        verb = "rising" if c["target"] > c["start"] else "easing"
+        add("capex_stays", "Capex stays at last year's {:.1%} of revenue instead of {} to {:.1%}".format(
+            c["start"], verb, c["target"]), d)
     m = drivers["margin"]
     if abs(m["start"] - m["target"]) > 1e-6:
         d = copy.deepcopy(drivers)
