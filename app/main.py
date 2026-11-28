@@ -1240,10 +1240,33 @@ def _macro_calendar_rows() -> List[Dict[str, Any]]:
 # A function rather than a module constant so it can be tested by setting the
 # environment, without reloading app.main — reloading re-registers every startup
 # hook and floods the suite with warnings.
+def _build_info_commit() -> Optional[str]:
+    """The commit the deploy wrote to build-info/commit, or None.
+
+    The evaluation copy ships with `railway up` from a clean clone, which sets none of the platform variables,
+    so /api/health said "dev" for a build that was not. Read once; anything that is not 7 to 40 hex characters is ignored."""
+    global _BUILD_INFO_CACHE
+    if _BUILD_INFO_CACHE is _UNREAD:
+        value = None
+        try:
+            raw = (Path(__file__).resolve().parent.parent / "build-info" / "commit").read_text(encoding="utf-8").strip()
+            if re.fullmatch(r"[0-9a-fA-F]{7,40}", raw):
+                value = raw[:12].lower()
+        except (OSError, UnicodeDecodeError):
+            value = None
+        _BUILD_INFO_CACHE = value
+    return _BUILD_INFO_CACHE
+
+
+_UNREAD: Any = object()
+_BUILD_INFO_CACHE: Any = _UNREAD
+
+
 def deployed_commit() -> str:
     return (os.environ.get("RAILWAY_GIT_COMMIT_SHA")
             or os.environ.get("SOURCE_VERSION")          # Render
             or os.environ.get("FLY_MACHINE_VERSION")     # Fly
+            or _build_info_commit()                      # written by the deploy (build-info/README.md)
             or "dev")[:12]
 
 
