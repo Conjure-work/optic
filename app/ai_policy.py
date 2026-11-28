@@ -1443,14 +1443,61 @@ _SCALE = {"thousand": 1e3, "k": 1e3, "million": 1e6, "m": 1e6, "billion": 1e9, "
           "trillion": 1e12, "tn": 1e12, "t": 1e12}
 
 
-def _evidence_numbers(text: str) -> List[float]:
-    out = []
-    for m in _EV_NUM.finditer(str(text or "").replace(",", "")):
+# Audit F04 live retest, e2e 2026-11-28: the page's context reaches the server as compact JSON, and the reader here
+# deleted every comma before reading numbers, so "[32000000000,27000000000]" became the one number 3.2e22 and every
+# dollar figure from a compact integer list was removed as unsupported. (Pretty-printed JSON, ", " between values,
+# survived, which is why the lookups never showed it.) JSON is now read as JSON: parsed, walked, every number taken,
+# and every string in it read again the same way, because the page's context is JSON whose strings hold JSON. Only
+# prose keeps the thousands rule, and a group never starts after "[" or "," so no two values are joined.
+_EV_PROSE = re.compile(r"(?<![\d,.])(?<!\[)-?\d{1,3}(?:,\d{3})+(?![\d,])(?:\.\d+)?(?:[eE][-+]?\d+)?"
+                       r"|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+_JSON = json.JSONDecoder()
+_EV_DEPTH = 40       # the page context nests a payload in a string in a message; eight levels cut off the statements
+
+
+def _ev_collect(node: Any, out: set, depth: int = 0) -> None:
+    if isinstance(node, bool) or node is None or depth > _EV_DEPTH:
+        return
+    if isinstance(node, (int, float)):
+        out.add(float(node))
+    elif isinstance(node, dict):
+        for k, v in node.items():
+            _ev_collect(k, out, depth + 1)
+            _ev_collect(v, out, depth + 1)
+    elif isinstance(node, (list, tuple)):
+        for v in node:
+            _ev_collect(v, out, depth + 1)
+    elif isinstance(node, str):
+        _ev_text(node, out, depth + 1)
+
+
+def _ev_text(text: str, out: set, depth: int = 0) -> None:
+    """Numbers in a string: any JSON object or array inside it is parsed and walked; the rest is prose."""
+    text = str(text or "")
+    pos, prose = 0, []
+    for m in re.finditer(r"[\[{]", text):
+        if m.start() < pos:
+            continue
         try:
-            out.append(float(m.group(0)))
+            node, end = _JSON.raw_decode(text, m.start())
         except ValueError:
             continue
-    return sorted(set(out))
+        if isinstance(node, (dict, list)):
+            prose.append(text[pos:m.start()])
+            _ev_collect(node, out, depth + 1)
+            pos = end
+    prose.append(text[pos:])
+    for m in _EV_PROSE.finditer(" ".join(prose)):
+        try:
+            out.add(float(m.group(0).replace(",", "")))
+        except ValueError:
+            continue
+
+
+def _evidence_numbers(text: str) -> List[float]:
+    out: set = set()
+    _ev_text(text, out)
+    return sorted(out)
 
 
 def _near(values: List[float], target: float, tol: float) -> bool:
@@ -1490,19 +1537,37 @@ GROUND_NOTE_STEM = ("whose figures no Optic data behind this answer supports, an
                     "comes from the page or a lookup listed under the answer.")
 
 
-def ground_note(n: int, kind: str) -> str:
+_GROUND_HOW = {"rewritten": "rewrote the answer from the figures that remain",
+               "trimmed": "kept the rest of the answer as written",
+               "figures_only": "shows only the statements the data supports",
+               "limited": "says above what it could not support"}
+_GROUND_TAIL = "Every figure it gives comes from the page or a lookup listed under the answer."
+_GROUND_CLAIM = "whose ranking or direction did not match the figures in the answer"
+
+
+def ground_note(n: int, kind: str, claims: int = 0) -> str:
     """The note under an answer that was checked against its data (audit F04): how many statements were removed and
-    what became of the answer. `kind` is "rewritten" (Milo wrote it again from the figures that remain) or "limited"
-    (the server's own answer, which says what could not be supported)."""
-    how = ("says above what it could not support" if kind == "limited"
-           else "rewrote the answer from the figures that remain")
-    if n <= 0:
+    what became of the answer. `n` counts statements removed for a figure, `claims` statements removed for a ranking
+    or a direction their own figures contradict. `kind` is "rewritten" (Milo wrote it again), "trimmed" (the answer
+    as written, less what was removed), "figures_only" (the server's list of supported statements) or "limited"
+    (nothing with a figure was left)."""
+    how = _GROUND_HOW.get(kind, _GROUND_HOW["rewritten"])
+    if n <= 0 and claims <= 0:
         # an answer that did not read whole, with nothing removed for its figures (a table with no units)
-        return ("Milo rewrote this answer because part of it did not read whole. Every figure it gives comes from "
-                "the page or a lookup listed under the answer." if kind != "limited" else
-                "Milo left out part of this answer that did not read whole, and says above what it could not "
-                "support. Every figure it gives comes from the page or a lookup listed under the answer.")
-    return "Milo removed {} statement{} {}".format(n, "" if n == 1 else "s", GROUND_NOTE_STEM.format(how=how))
+        if kind == "limited":
+            return ("Milo left out part of this answer that did not read whole, and says above what it could not "
+                    "support. " + _GROUND_TAIL)
+        if kind == "figures_only":
+            return ("Milo left out part of this answer that did not read whole, and shows only the statements the "
+                    "data supports. " + _GROUND_TAIL)
+        return "Milo rewrote this answer because part of it did not read whole. " + _GROUND_TAIL
+    s = lambda k: "" if k == 1 else "s"
+    if claims <= 0:
+        return "Milo removed {} statement{} {}".format(n, s(n), GROUND_NOTE_STEM.format(how=how))
+    if n <= 0:
+        return "Milo removed {} statement{} {}, and {}. {}".format(claims, s(claims), _GROUND_CLAIM, how, _GROUND_TAIL)
+    return ("Milo removed {} statement{} whose figures no Optic data behind this answer supports and {} {}, and {}. {}"
+            .format(n, s(n), claims, _GROUND_CLAIM, how, _GROUND_TAIL))
 
 
 # ---- blocks: the shape of an answer (audit F04, 2026-11-27)
@@ -1659,35 +1724,266 @@ def _check_figures(stmt: str, sources: List[Tuple[Dict[str, Any], List[float]]],
     return bad, has_money
 
 
-def ground(answer: str, context_text: str, tool_texts: List[Tuple[Dict[str, Any], str]]
+# ---- rankings and directions (audit F04 live retest, 2026-11-28)
+#
+# Run 1 of the retest said "Free cash flow was the second lowest of the five quarters" over a table whose own column
+# made it the lowest. Every figure in that sentence was supported, so the figure check passed it. Two claims can be
+# checked with no judgment, and only these two are: a rank ("the lowest of the five quarters") against the one table
+# in the same answer, and a direction ("fell from $26.49B to $25.86B") against the two figures in the same sentence.
+# Anything the patterns cannot pin to one row and one column is left alone: a correct sentence is never removed on
+# a guess. A claim that fails is removed like an unsupported figure and named to the rewrite with the reason.
+TABLE_ROWS_OUT = ("{n} rows of the table above were left out because Optic's data does not carry their figures.")
+TABLE_ROW_OUT = "1 row of the table above was left out because Optic's data does not carry its figures."
+TABLE_OUT = "A table was left out here because Optic's data does not carry its figures."
+TABLE_BROKEN_OUT = "A table was left out here because it did not read whole."
+
+_COUNT_WORD = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+               "eleven": 11, "twelve": 12}
+_ORDINAL = {None: 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3}
+_ORDINAL_SAID = {1: "", 2: "second ", 3: "third "}
+_RANK = re.compile(r"\bthe\s+(?:(?P<ord>second|third|2nd|3rd)[- ])?(?P<word>lowest|smallest|highest|largest|biggest)\s+"
+                   r"(?:(?P<series>[a-z][a-z /&-]{2,40}?)\s+)?(?:of|among|in)\s+(?:the\s+|all\s+)?(?:(?:last|past)\s+)?"
+                   r"(?P<n>two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d{1,2})\s+"
+                   r"(?:quarters|years|periods|rows)\b", _I)
+_QTR_YEAR = r"(?:(?:fy|fiscal(?:\s+year)?)\s*'?(\d{4}|\d{2})|((?:19|20)\d{2}))"
+_QTR = re.compile(r"\bQ([1-4])\s*" + _QTR_YEAR + r"\b", _I)
+_QTR_BARE = re.compile(r"\bQ([1-4])\b", _I)
+_QTR_LABEL = r"q[1-4](?:\s*(?:(?:fy|fiscal(?:\s+year)?)\s*'?(?:\d{4}|\d{2})|(?:19|20)\d{2}))?"
+_RANK_UNSURE = re.compile(r"\b(?:if|would|could|might|may|not|never|no|one\s+of|among|near|nearly|almost|close\s+to|"
+                          r"tied|joint)\b|n't", _I)
+_MONEY = r"\$\s?\d[\d,]*(?:\.\d+)?\s?(?:trillion|billion|million|thousand|tn|bn|[TBMK])?\b"
+_DIR_UP = ("rose", "risen", "rises", "increased", "increases", "grew", "grows", "climbed", "climbs", "jumped", "up")
+_DIR_DOWN = ("fell", "fallen", "falls", "declined", "declines", "decreased", "decreases", "dropped", "drops", "shrank",
+             "slipped", "down")
+_DIR_WORD = re.compile(r"(?<![-\w])(?:" + "|".join(_DIR_UP + _DIR_DOWN) + r")(?![-\w])", _I)
+_DIR_BREAK = re.compile(r"[;:$]|\b(?:while|but|whereas|and|not|never|no|if|would|could|might|may)\b|n't", _I)
+_FROM_TO = re.compile(r"\bfrom\s+(?P<a>" + _MONEY + r")(?:\s+in\s+[A-Za-z0-9 ]{1,12}?)?\s+to\s+(?P<b>" + _MONEY + r")", _I)
+_WAS_FROM = re.compile(r"(?P<b>" + _MONEY + r")(?:\s+(?:in|for)\s+[A-Za-z0-9 ]{1,12}?)?\s*,?\s*\(?\s*(?P<verb>up|down)\s+from\s+"
+                       r"(?P<a>" + _MONEY + r")(?!\s+to\b)", _I)
+
+
+def _cells(line: str) -> List[str]:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.sub(r"[*_`]", "", re.sub(r"\([^)]*\)", " ", str(text or ""))).lower().split())
+
+
+def _row_key(cell: str) -> Tuple[Any, ...]:
+    m = _QTR.search(cell)
+    if m:
+        return ("q", int(m.group(1)), int(m.group(2) or m.group(3)) % 100)
+    return ("t", _plain(cell))
+
+
+def _rank_table(units: List[Dict[str, Any]], sources: List[Tuple[Dict[str, Any], List[float]]]) -> Optional[Dict[str, Any]]:
+    """The one table a rank can be checked against, or None: exactly one table in the answer, three rows or more,
+    every row supported (a row grounding takes out changes the count the claim names), row labels all different.
+    `cols` holds only columns whose every cell is one positive figure of one kind."""
+    tables = [u for u in units if u["kind"] == "table"]
+    parts = _table_parts(tables[0]["text"]) if len(tables) == 1 else None
+    if not parts or len(parts[2]) < 3:
+        return None
+    heads, rows = [_plain(c) for c in _cells(parts[0])], [_cells(r) for r in parts[2]]
+    if any(len(r) != len(heads) for r in rows) or any(_check_figures(r, sources, [])[0] for r in parts[2]):
+        return None
+    keys = [_row_key(r[0]) for r in rows]
+    if len(set(keys)) != len(keys):
+        return None
+    cols: Dict[str, List[float]] = {}
+    for ci in range(1, len(heads)):
+        if len(heads[ci]) < 3 or heads.count(heads[ci]) != 1:
+            continue
+        figs = [figures_in(r[ci]) for r in rows]
+        if any(len(f) != 1 or re.search(r"[-−(]", r[ci]) for f, r in zip(figs, rows)):
+            continue
+        if len({f[0]["kind"] for f in figs}) == 1 and all(f[0]["values"][0] > 0 for f in figs):
+            cols[heads[ci]] = [f[0]["values"][0] for f in figs]
+    return {"keys": keys, "labels": [r[0] for r in rows], "cols": cols} if cols else None
+
+
+def _rows_named(text: str, table: Dict[str, Any]) -> Tuple[set, set]:
+    """(full row keys, bare quarter numbers) a text names. A full key may be one the table does not hold."""
+    full, bare, spans = set(), set(), []
+    for m in _QTR.finditer(text):
+        full.add(("q", int(m.group(1)), int(m.group(2) or m.group(3)) % 100))
+        spans.append(m.span())
+    for m in _QTR_BARE.finditer(text):
+        if not any(a <= m.start() < b for a, b in spans):
+            bare.add(int(m.group(1)))
+    low = _plain(text)
+    for k in table["keys"]:
+        if k[0] == "t" and len(k[1]) >= 2 and re.search(r"(?<![a-z0-9])" + re.escape(k[1]) + r"(?![a-z0-9])", low):
+            full.add(k)
+    return full, bare
+
+
+def question_row(question: str, table: Optional[Dict[str, Any]]) -> Optional[Tuple[Any, ...]]:
+    """The table row the question is about, when it names exactly one."""
+    if not table or not question:
+        return None
+    full, _ = _rows_named(question, table)
+    hit = [k for k in full if k in table["keys"]]
+    return hit[0] if len(hit) == 1 and len(full) == 1 else None
+
+
+def _rank_reason(sent: str, before: str, table: Optional[Dict[str, Any]], qkey: Optional[Tuple[Any, ...]]) -> Optional[str]:
+    """Why a rank claim is wrong, or None when it is right or cannot be pinned to one row and one column."""
+    if not table or sent.rstrip().endswith("?"):
+        return None
+    m = _RANK.search(sent)
+    if not m:
+        return None
+    n = _COUNT_WORD.get(m.group("n").lower()) or (int(m.group("n")) if m.group("n").isdigit() else 0)
+    if n != len(table["keys"]):
+        return None
+    pre = " ".join(re.sub(r"[*_`]", "", re.sub(r"^\s*(?:[-*+•]|\d{1,2}[.)])\s+", "", sent[:m.start()])).lower().split())
+    if _RANK_UNSURE.search(pre):
+        return None
+    literal = [re.escape(k[1]) for k in table["keys"] if k[0] == "t" and len(k[1]) >= 2]
+    label = "(?:" + "|".join([_QTR_LABEL] + sorted(literal, key=len, reverse=True)) + ")"
+    heads = "(?:" + "|".join(re.escape(h) for h in sorted(table["cols"], key=len, reverse=True)) + ")"
+    named = None
+    if m.group("series"):
+        series = _plain(m.group("series"))
+        shape = re.fullmatch(r"(?P<label>" + label + r")\s+(?:had|posted|produced|recorded|saw)", pre)
+        if series not in table["cols"] or not shape:
+            return None
+        named = shape.group("label")
+    else:
+        shape = re.fullmatch(r"(?:(?:in|for)\s+)?(?:(?P<label>" + label + r")(?:'s)?\s*,?\s+)?(?:(?:the|its)\s+)?(?P<series>" + heads +
+                             r")(?:\s+(?:in|for)\s+(?P<label2>" + label + r"))?\s+(?:was|is|came in as|ranked as|ranked|stood as)"
+                             r"(?:\s+also)?", pre)
+        if not shape or (shape.group("label") and shape.group("label2")):
+            return None
+        series, named = shape.group("series"), shape.group("label") or shape.group("label2")
+    if re.match(r"\W*(?:(?:shown|listed|here|above|below|in the table)\W*)?(?:in|for|during)\s+" + label + r"\b",
+                sent[m.end():].lower()):
+        return None                     # "the lowest of the five quarters in Q2": the row is named after the claim
+    keys = table["keys"]
+    row = None
+    full, bare = _rows_named(named or "", table)
+    if full:
+        key = next(iter(full))
+        row = keys.index(key) if len(full) == 1 and key in keys else None
+    elif bare:
+        same = [i for i, k in enumerate(keys) if k[0] == "q" and k[1] in bare]
+        if len(same) == 1:
+            row = same[0]
+        elif qkey in [keys[i] for i in same]:
+            row = keys.index(qkey)
+    elif named is None and qkey in keys:
+        # no row named: the row the question asks about, unless the text just before points at another row
+        bfull, bbare = _rows_named(before, table)
+        if not (bfull - {qkey}) and not (bbare - ({qkey[1]} if qkey[0] == "q" else set())):
+            row = keys.index(qkey)
+    if row is None:
+        return None
+    vals = table["cols"][series]
+    v = vals[row]
+    if any(i != row and abs(o - v) <= 0.01 * max(o, v) for i, o in enumerate(vals)):
+        return None                     # within rounding of another row: the rank is not safe to call
+    low = m.group("word").lower() in ("lowest", "smallest")
+    actual = 1 + sum(1 for o in vals if (o < v if low else o > v))
+    if actual == _ORDINAL[(m.group("ord") or "").lower() or None]:
+        return None
+    word = m.group("word").lower()
+    place = ("the " + _ORDINAL_SAID[actual] + word) if actual in _ORDINAL_SAID else "number {} counting from the {}".format(actual, word)
+    return "the table gives {} {} as {} of its {} rows".format(table["labels"][row], series, place, n)
+
+
+def _direction_reason(sent: str) -> Optional[str]:
+    """Why a direction is wrong ("fell from $2B to $3B"), or None. Only the two figures in the sentence are read."""
+    def value(text: str, at: int) -> Optional[float]:
+        figs = figures_in(text)
+        if len(figs) != 1 or figs[0]["kind"] != "money" or re.search(r"[-−]\s?$", sent[max(0, at - 2):at]):
+            return None
+        return figs[0]["values"][0]
+    pairs = []
+    for m in _FROM_TO.finditer(sent):
+        words = list(_DIR_WORD.finditer(sent[max(0, m.start() - 70):m.start()]))
+        if not words:
+            continue
+        w, window = words[-1], sent[max(0, m.start() - 70):m.start()]
+        if _DIR_BREAK.search(window[w.end():]) or _DIR_BREAK.search(window[max(0, w.start() - 16):w.start()]):
+            continue
+        pairs.append((w.group(0).lower(), value(m.group("a"), m.start("a")), value(m.group("b"), m.start("b")), m))
+    for m in _WAS_FROM.finditer(sent):
+        if _DIR_BREAK.search(sent[max(0, m.start("verb") - 16):m.start("verb")].replace("$", " ")):
+            continue
+        pairs.append((m.group("verb").lower(), value(m.group("a"), m.start("a")), value(m.group("b"), m.start("b")), m))
+    for verb, a, b, m in pairs:
+        if a is None or b is None or a <= 0 or b <= 0 or abs(a - b) <= 0.01 * max(a, b):
+            continue
+        if (verb in _DIR_UP) != (b > a):
+            return "it says {} but its own figures go from {} to {}".format(verb, m.group("a").strip(), m.group("b").strip())
+    return None
+
+
+def claim_reason(statement: str, before: str = "", table: Optional[Dict[str, Any]] = None,
+                 qkey: Optional[Tuple[Any, ...]] = None) -> Optional[str]:
+    """The first rank or direction in a statement that its own figures contradict, said plainly, or None."""
+    seen = before
+    for gap, sent in _sentence_spans(statement):
+        why = _rank_reason(sent, seen, table, qkey) or _direction_reason(sent)
+        if why:
+            return why
+        seen = seen + " " + sent
+    return None
+
+
+def ground(answer: str, context_text: str, tool_texts: List[Tuple[Dict[str, Any], str]], question: str = ""
            ) -> Dict[str, Any]:
-    """{text, removed, removed_items, supported, cited, note}: the answer with unsupported-figure statements taken
-    out, and the source of each supported figure (`tool` and `label` for a lookup, "page" for the page's own figures).
+    """{text, removed, removed_claims, removed_items, supported, supported_blocks, answered, cited, note}: the answer
+    with unsupported-figure statements taken out, and the source of each supported figure (`tool` and `label` for a
+    lookup, "page" for the page's own figures).
 
     Block-aware (audit F04): a paragraph is read sentence by sentence, a list item by item, a table row by row; a
     table's header and separator, a heading, a figure tag, a code fence and the follow-ups are never tested and never
     dropped here. `removed` counts statements; `removed_items` is [{kind, text}] for the rewrite and the log, never
-    for the page; `supported` is the statements whose money figures are all backed (for `limit_answer`)."""
+    for the page; `supported` is the statements whose money figures are all backed.
+
+    Live retest 2026-11-28: a table that loses rows is followed by a sentence saying so, and one that loses every
+    row is replaced by a sentence (never a header alone, never rows alone). A statement whose rank or direction its
+    own figures contradict is removed too (`removed_claims` of `removed`; its item carries `why`). `supported_blocks`
+    is what the server's own answer is built from: kept statements that carry a figure, and each table whole.
+    `answered` is whether any kept statement carries a figure; `question` only helps find the row a rank is about."""
     sources = [({"tool": "page", "label": "The page's figures"}, _evidence_numbers(context_text))]
     sources += [({"tool": rec.get("tool") or "", "label": rec.get("label") or "", "source": rec.get("source")},
                  _evidence_numbers(body)) for rec, body in tool_texts]
     cited: List[Dict[str, Any]] = []
     removed_items: List[Dict[str, str]] = []
     supported: List[str] = []
+    blocks_kept: List[Dict[str, Any]] = []
+    claims = 0
     lead, units, trail = _units(answer)
+    table = _rank_table(units, sources)
+    qkey = question_row(question, table)
+    out: List[Dict[str, Any]] = []
+    heading = ""
     for u in units:
         kind, text = u["kind"], u["text"]
+        out.append(u)
         if kind == "paragraph":
             spans = _sentence_spans(text)
             keep = []
+            seen = heading
             for gap, sent in spans:
                 bad, money = _check_figures(sent, sources, cited)
+                why = None if bad else claim_reason(sent, seen, table, qkey)
+                seen = seen + " " + sent
                 if bad:
                     removed_items.append({"kind": "sentence", "text": sent})
+                elif why:
+                    claims += 1
+                    removed_items.append({"kind": "sentence", "text": sent, "why": why})
                 else:
                     keep.append((gap, sent))
                     if money:
                         supported.append(sent)
+                    if figures_in(sent):
+                        blocks_kept.append({"kind": "sentence", "text": sent})
             if len(keep) != len(spans):
                 u["text"] = "".join((gap if i else "") + s for i, (gap, s) in enumerate(keep))
         elif kind == "list":
@@ -1695,38 +1991,63 @@ def ground(answer: str, context_text: str, tool_texts: List[Tuple[Dict[str, Any]
             keep = []
             for it in items:
                 bad, money = _check_figures(it, sources, cited)
+                why = None if bad else claim_reason(re.sub(r"^\s*(?:[-*+•]|\d{1,2}[.)])\s+", "", it), heading, table, qkey)
                 if bad:
                     removed_items.append({"kind": "list_item", "text": it.strip()})
+                elif why:
+                    claims += 1
+                    removed_items.append({"kind": "list_item", "text": it.strip(), "why": why})
                 else:
                     keep.append(it)
                     if money:
                         supported.append(it.strip())
+                    if figures_in(it):
+                        blocks_kept.append({"kind": "list_item", "text": it.strip()})
             if len(keep) != len(items):
                 u["text"] = "\n".join(keep)
         elif kind == "table":
             parts = _table_parts(text)
             if not parts:
+                # pipe lines that are not a table: the limit answer says one was left out
+                blocks_kept.append({"kind": "table", "text": text, "cut": 0, "figured": False})
                 continue
             head, sep, rows = parts
             keep = []
+            figured = False
             for r in rows:
                 bad, money = _check_figures(r, sources, cited)
                 if bad:
                     removed_items.append({"kind": "table_row", "text": r.strip()})
                 else:
                     keep.append(r)
+                    figured = figured or bool(figures_in(r))
                     if money:
                         supported.append(r.strip())
-            if len(keep) != len(rows):
+            cut = len(rows) - len(keep)
+            if cut and not keep:
+                # every row went: the table goes as one, and a sentence stands where it was
+                out[-1] = {"kind": "paragraph", "text": TABLE_OUT, "sep": u["sep"]}
+            elif cut:
+                said = TABLE_ROW_OUT if cut == 1 else TABLE_ROWS_OUT.format(n=cut)
                 u["text"] = "\n".join([head, sep] + keep)
+                out.append({"kind": "paragraph", "text": said, "sep": u["sep"]})
+                u["sep"] = "\n\n"
+            if keep:
+                blocks_kept.append({"kind": "table", "text": "\n".join([head, sep] + keep), "cut": cut,
+                                    "figured": figured})
+        heading = text if kind == "heading" else ""
+    units = out
+    answered = any(b.get("figured", True) for b in blocks_kept)
     if not removed_items:
-        return {"text": answer, "removed": 0, "removed_items": [], "supported": supported, "cited": cited,
-                "note": None}
+        return {"text": answer, "removed": 0, "removed_claims": 0, "removed_items": [], "supported": supported,
+                "supported_blocks": blocks_kept, "answered": answered, "cited": cited, "note": None}
     units, first = _without(units, {i for i, u in enumerate(units) if u["kind"] in ("paragraph", "list")
                                     and not u["text"].strip()})
+    n = len(removed_items)
     return {"text": _assemble("" if first else lead, units, trail if units else "", collapse=True) if units else "",
-            "removed": len(removed_items), "removed_items": removed_items,
-            "supported": supported, "cited": cited, "note": ground_note(len(removed_items), "rewritten")}
+            "removed": n, "removed_claims": claims, "removed_items": removed_items,
+            "supported": supported, "supported_blocks": blocks_kept, "answered": answered, "cited": cited,
+            "note": ground_note(n - claims, "rewritten", claims)}
 
 
 def _dangling(units: List[Dict[str, Any]]) -> Dict[str, List[int]]:
@@ -1846,22 +2167,51 @@ def integrity(text: str) -> List[str]:
 
 LIMIT_LEAD = ("Optic's data behind this answer does not carry some of the figures this question asks for, so Milo has "
               "left them out instead of estimating them.")
-LIMIT_SUPPORTED = "What the data does support:"
+# Live retest 2026-11-28, run 1: the limit answer opened with LIMIT_LEAD and then listed fifteen supported figures
+# under it, the table's rows among them as bare comma lines with no header. LIMIT_LEAD is now the whole answer, and
+# only when nothing with a figure is left; with supported statements left the opener says what happened instead.
+LIMIT_PARTIAL_LEAD = ("Part of this answer did not hold up when Milo checked it against Optic's data, so only the "
+                      "statements the data supports are shown.")
+_LEFT_OUT = (TABLE_OUT, TABLE_BROKEN_OUT)
 
 
-def limit_answer(kept_supported: List[str]) -> str:
-    """The server's own answer when the model's could not be made to read whole from supported figures. By
-    construction it passes `integrity`."""
-    items = []
-    for s in kept_supported or []:
-        s = str(s).strip()
-        if s.startswith("|"):
-            if _PIPE_SEP.match(s):
-                continue
-            s = ", ".join(c.strip() for c in s.strip("|").split("|") if c.strip())
-        s = re.sub(r"^(?:[-*+•]|\d{1,2}[.)])\s+", "", s).strip()
-        if s:
-            items.append("- " + s.replace("\n", " "))
-    if not items:
+def limit_answer(kept: Optional[List[Any]] = None) -> str:
+    """The server's own answer when the model's could not be made to read whole from supported figures. `kept` is
+    `ground()["supported_blocks"]`: {kind: sentence | list_item | table, text, cut}; a plain string is read as a
+    sentence. A table is shown whole (header, separator, rows) or not at all; a row with no table round it is never
+    shown. By construction it passes `integrity`."""
+    if isinstance(kept, (str, dict)):
+        kept = [kept]            # iterating a bare string would read it one letter at a time
+    out: List[str] = []
+    items: List[str] = []
+    shown = False
+
+    def flush() -> None:
+        if items:
+            out.append("\n".join(items))
+            del items[:]
+    for b in kept or []:
+        if not isinstance(b, dict):
+            b = {"kind": "sentence", "text": str(b)}
+        text = str(b.get("text") or "").strip()
+        if b.get("kind") == "table":
+            flush()
+            parts = _table_parts(text)
+            if parts and parts[2] and not _bare_number_columns(text):
+                out.append("\n".join(ln.strip() for ln in [parts[0], parts[1]] + parts[2]))
+                shown = shown or bool(b.get("figured", True))
+                if b.get("cut"):
+                    out.append(TABLE_ROW_OUT if b["cut"] == 1 else TABLE_ROWS_OUT.format(n=b["cut"]))
+            elif TABLE_BROKEN_OUT not in out:
+                out.append(TABLE_BROKEN_OUT)
+            continue
+        if _is_pipe(text) or _PIPE_SEP.match(text):
+            continue
+        text = re.sub(r"^(?:[-*+•]|\d{1,2}[.)])\s+", "", text).strip()
+        if text:
+            items.append("- " + text.replace("\n", " "))
+            shown = True
+    flush()
+    if not shown:
         return LIMIT_LEAD
-    return LIMIT_LEAD + "\n\n" + LIMIT_SUPPORTED + "\n" + "\n".join(items)
+    return LIMIT_PARTIAL_LEAD + "\n\n" + "\n\n".join(out)

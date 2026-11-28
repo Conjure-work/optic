@@ -35,28 +35,34 @@ def test_a_rewrite_that_keeps_a_supported_figure_cites_it(monkeypatch):
     assert amend[0]["kind"] == "rewritten" and [c["figure"] for c in done["cited"]] == ["$199.04"]
 
 
-def test_a_rewrite_that_is_still_unsupported_is_the_limit_answer(monkeypatch):
-    sent, _, amend, _ = _go(monkeypatch, F.text_round(*DRAFT), F.text_round("It will earn $500.00 a share. "))
-    assert len(sent) == 3                                   # one attempt, never a loop
-    assert amend[0]["kind"] == "limited"
-    assert amend[0]["text"] == P.limit_answer(["AAPL trades at $199.04."])
-    assert amend[0]["note"] == P.ground_note(2, "limited") and P.integrity(amend[0]["text"]) == []
+TRIMMED = "AAPL trades at $199.04.\n\nA table was left out here because Optic's data does not carry its figures.\n"
 
 
-def test_a_rewrite_with_a_broken_table_is_the_limit_answer(monkeypatch):
-    _, _, amend, _ = _go(monkeypatch, F.text_round(*DRAFT), F.text_round("Here it is:\n\n| A | B |\n|---|---|\n"))
-    assert amend[0]["kind"] == "limited"
+def _trimmed(sent, events, amend, done):
+    """Live retest 2026-11-28: the draft less what was removed reads whole and still has a figure, so it is the
+    answer (never the limit opener over a figure). One rewrite attempt, never a loop, and no error event."""
+    assert len(sent) == 3
+    assert len(amend) == 1 and amend[0]["kind"] == "trimmed"
+    assert amend[0]["text"] == TRIMMED
+    assert amend[0]["note"] == P.ground_note(2, "trimmed") and P.integrity(amend[0]["text"]) == []
+    assert [c["figure"] for c in done["cited"]] == ["$199.04"]
+    assert "error" not in [k for k, _ in events]
 
 
-def test_a_rewrite_call_that_raises_is_the_limit_answer_with_no_error_event(monkeypatch):
-    sent, events, amend, done = _go(monkeypatch, F.text_round(*DRAFT), F.failing_round())
-    assert len(sent) == 3 and amend[0]["kind"] == "limited"
-    assert "error" not in [k for k, _ in events] and done
+def test_a_rewrite_that_is_still_unsupported_is_the_trimmed_draft(monkeypatch):
+    _trimmed(*_go(monkeypatch, F.text_round(*DRAFT), F.text_round("It will earn $500.00 a share. ")))
 
 
-def test_a_rewrite_that_comes_back_empty_is_the_limit_answer(monkeypatch):
-    _, _, amend, _ = _go(monkeypatch, F.text_round(*DRAFT), F.text_round(""))
-    assert amend[0]["kind"] == "limited"
+def test_a_rewrite_with_a_broken_table_is_the_trimmed_draft(monkeypatch):
+    _trimmed(*_go(monkeypatch, F.text_round(*DRAFT), F.text_round("Here it is:\n\n| A | B |\n|---|---|\n")))
+
+
+def test_a_rewrite_call_that_raises_is_the_trimmed_draft_with_no_error_event(monkeypatch):
+    _trimmed(*_go(monkeypatch, F.text_round(*DRAFT), F.failing_round()))
+
+
+def test_a_rewrite_that_comes_back_empty_is_the_trimmed_draft(monkeypatch):
+    _trimmed(*_go(monkeypatch, F.text_round(*DRAFT), F.text_round("")))
 
 
 def test_a_clean_draft_makes_no_extra_request_and_no_grounding_amend(monkeypatch):

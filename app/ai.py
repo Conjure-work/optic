@@ -248,6 +248,10 @@ reply skimmable first and readable second:
   matters.
 * Bold the figures the argument rests on, so they are findable at a glance.
 * Every figure carries its currency and unit, in the cell or in the column heading, and its period.
+* Before you call a figure the lowest, the highest or the second lowest of a set, compare it with every figure
+  in that set. Name the row and the column as your table names them, and the size of the set: "Q4 FY26 free cash
+  flow was the lowest of the five quarters". When you give a change with two figures, the earlier one comes first:
+  "fell from $26.49B to $25.86B".
 * Give the main thing that argues against the read its own short paragraph, under a heading only when the
   answer has others.
 * End on what would change the read: a level on a closing basis, an event or a figure in the next report. That
@@ -4225,33 +4229,56 @@ async def stream_chat(
         # replaced by the server's own limit answer when that does not hold either.
         context_text = json.dumps(first_messages, default=str)
         base = amend["text"] if amend else draft
-        grounded = ai_policy.ground(base, context_text, tool_texts)
+        question = str(meta.get("question") or "")
+        grounded = ai_policy.ground(base, context_text, tool_texts, question=question)
         repaired = ai_policy.repair(grounded["text"]) if grounded["removed"] else base
         problems = ai_policy.integrity(repaired)
         if not grounded["removed"] and not base.strip():
             problems = []      # no text came back at all (a refusal handled above, a stopped answer): nothing to write again
         if grounded["removed"] or problems:
-            log.warning("ai policy: pulse: removed %s statement(s) with unsupported figures, integrity: %s",
-                        grounded["removed"], ", ".join(problems) or "ok")
+            log.warning("ai policy: pulse: removed %s statement(s) (%s for a rank or direction), integrity: %s",
+                        grounded["removed"], grounded["removed_claims"], ", ".join(problems) or "ok")
             yield _sse("status", {"state": "checking the figures"})
             rewritten = await _rewrite_answer(client, kwargs, repaired, grounded["removed_items"], usage_sum)
-            kind, final_text = "limited", ai_policy.limit_answer(grounded["supported"])
+            # Live retest 2026-11-28, run 1: one statement was removed, the rewrite was not usable, and the reader got
+            # the limit answer although the draft less that one statement read whole. The order is now: the rewrite;
+            # else the draft as written less what was removed, when it reads whole and still carries a figure; else
+            # the server's list of supported statements; and the "data does not carry" opener only with none left.
+            kind, final_text, unused = "", "", "the call failed or came back empty"
             if rewritten:
                 again = ai_policy.amend_for_stream(rewritten, withheld=[])
-                second = ai_policy.ground(again["text"] if again else rewritten, context_text, tool_texts)
-                if not second["removed"]:
-                    tidy = ai_policy.repair(second["text"])
-                    if not ai_policy.integrity(tidy):
-                        kind, final_text = "rewritten", tidy
-            grounded = dict(ai_policy.ground(final_text, context_text, tool_texts), removed=grounded["removed"])
-            rules = {"unsupported_figure"} if grounded["removed"] else {"answer_integrity"}
-            note = ai_policy.ground_note(grounded["removed"], kind)
+                second = ai_policy.ground(again["text"] if again else rewritten, context_text, tool_texts,
+                                          question=question)
+                tidy = ai_policy.repair(second["text"])
+                left = ai_policy.integrity(tidy)
+                if second["removed"]:
+                    unused = "{} statement(s) in it failed the same check".format(second["removed"])
+                elif left:
+                    unused = "it did not read whole: " + ", ".join(left)
+                else:
+                    kind, final_text = "rewritten", tidy
+            if not kind:
+                log.warning("milo rewrite not used: %s", unused)
+                if grounded["removed"] and grounded["answered"] and not problems:
+                    kind, final_text = "trimmed", repaired
+                else:
+                    final_text = ai_policy.limit_answer(grounded["supported_blocks"])
+                    kind = "limited" if final_text == ai_policy.LIMIT_LEAD else "figures_only"
+            removed, claims = grounded["removed"], grounded["removed_claims"]
+            grounded = dict(ai_policy.ground(final_text, context_text, tool_texts, question=question), removed=removed)
+            rules = set()
+            if removed - claims:
+                rules.add("unsupported_figure")
+            if claims:
+                rules.add("contradicted_claim")
+            rules = rules or {"answer_integrity"}
+            note = ai_policy.ground_note(removed - claims, kind, claims)
             if amend:
-                amend = dict(amend, text=final_text, removed=amend["removed"] + grounded["removed"],
+                amend = dict(amend, text=final_text, removed=amend["removed"] + removed,
                              rules=sorted(set(amend["rules"]) | rules), note="{} {}".format(amend["note"], note),
                              kind=kind)
             else:
-                amend = {"text": final_text, "removed": grounded["removed"], "rules": sorted(rules),
+                amend = {"text": final_text, "removed": removed, "rules": sorted(rules),
                          "note": note, "policy": ai_policy.POLICY_VERSION, "kind": kind}
         amend = _round_two_checks(amend, "".join(answer_parts), gate, meta)
         if amend:
@@ -4292,11 +4319,14 @@ async def stream_chat(
 
 
 _REWRITE_INSTRUCTION = (
-    "The statements below were taken out of your answer because the figures in them are not in the data above "
-    "(the page and the lookups). Rewrite the answer so it reads whole, using only figures that are present in that "
-    "data. Where the question asks for something the data does not carry, say so in one plain sentence naming what "
-    "is missing. Every figure keeps its unit and its period. Use a table only if every row has its figures. Keep the "
-    "follow-up lines at the end. Write the answer only, with no mention of this instruction.\n\n"
+    "The statements below were taken out of your answer. Each either gave a figure that is not in the data above "
+    "(the page and the lookups), or gave a ranking or a direction that its own figures contradict; the reason follows "
+    "each one. Rewrite the answer so it reads whole, using only figures that are present in that data. Where the "
+    "question asks for something the data does not carry, say so in one plain sentence naming what is missing. Every "
+    "figure keeps its unit and its period. Use a table only if every row has its figures, and keep a table whole: its "
+    "heading row, its separator row and its rows. Before you call a figure the lowest or the highest, compare it with "
+    "every row of your table, and name the row it is about. Keep the follow-up lines at the end. Write the answer "
+    "only, with no mention of this instruction.\n\n"
     "Statements removed:\n{listed}")
 
 
@@ -4305,7 +4335,8 @@ async def _rewrite_answer(client: Any, kwargs: Dict[str, Any], draft: str, remov
     """One more call, no tools, bounded in tokens and time: the checked draft is put back as Milo's own turn, with
     what was removed and why, and Milo writes the answer again from the data it already holds. None when the call
     fails, times out or comes back empty; the caller then uses the server's own limit answer. Never a loop."""
-    listed = "\n".join("- " + str(i.get("text") or "")[:300] for i in removed_items[:MILO_REWRITE_MAX_LISTED])
+    listed = "\n".join("- {} [{}]".format(str(i.get("text") or "")[:300], i.get("why") or "a figure in it is not in the data")
+                       for i in removed_items[:MILO_REWRITE_MAX_LISTED])
     if len(removed_items) > MILO_REWRITE_MAX_LISTED:
         listed += "\n- and {} more".format(len(removed_items) - MILO_REWRITE_MAX_LISTED)
     kw = dict(kwargs)
