@@ -1443,14 +1443,61 @@ _SCALE = {"thousand": 1e3, "k": 1e3, "million": 1e6, "m": 1e6, "billion": 1e9, "
           "trillion": 1e12, "tn": 1e12, "t": 1e12}
 
 
-def _evidence_numbers(text: str) -> List[float]:
-    out = []
-    for m in _EV_NUM.finditer(str(text or "").replace(",", "")):
+# Audit F04 live retest, e2e 2026-11-28: the page's context reaches the server as compact JSON, and the reader here
+# deleted every comma before reading numbers, so "[32000000000,27000000000]" became the one number 3.2e22 and every
+# dollar figure from a compact integer list was removed as unsupported. (Pretty-printed JSON, ", " between values,
+# survived, which is why the lookups never showed it.) JSON is now read as JSON: parsed, walked, every number taken,
+# and every string in it read again the same way, because the page's context is JSON whose strings hold JSON. Only
+# prose keeps the thousands rule, and a group never starts after "[" or "," so no two values are joined.
+_EV_PROSE = re.compile(r"(?<![\d,.])(?<!\[)-?\d{1,3}(?:,\d{3})+(?![\d,])(?:\.\d+)?(?:[eE][-+]?\d+)?"
+                       r"|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+_JSON = json.JSONDecoder()
+_EV_DEPTH = 40       # the page context nests a payload in a string in a message; eight levels cut off the statements
+
+
+def _ev_collect(node: Any, out: set, depth: int = 0) -> None:
+    if isinstance(node, bool) or node is None or depth > _EV_DEPTH:
+        return
+    if isinstance(node, (int, float)):
+        out.add(float(node))
+    elif isinstance(node, dict):
+        for k, v in node.items():
+            _ev_collect(k, out, depth + 1)
+            _ev_collect(v, out, depth + 1)
+    elif isinstance(node, (list, tuple)):
+        for v in node:
+            _ev_collect(v, out, depth + 1)
+    elif isinstance(node, str):
+        _ev_text(node, out, depth + 1)
+
+
+def _ev_text(text: str, out: set, depth: int = 0) -> None:
+    """Numbers in a string: any JSON object or array inside it is parsed and walked; the rest is prose."""
+    text = str(text or "")
+    pos, prose = 0, []
+    for m in re.finditer(r"[\[{]", text):
+        if m.start() < pos:
+            continue
         try:
-            out.append(float(m.group(0)))
+            node, end = _JSON.raw_decode(text, m.start())
         except ValueError:
             continue
-    return sorted(set(out))
+        if isinstance(node, (dict, list)):
+            prose.append(text[pos:m.start()])
+            _ev_collect(node, out, depth + 1)
+            pos = end
+    prose.append(text[pos:])
+    for m in _EV_PROSE.finditer(" ".join(prose)):
+        try:
+            out.add(float(m.group(0).replace(",", "")))
+        except ValueError:
+            continue
+
+
+def _evidence_numbers(text: str) -> List[float]:
+    out: set = set()
+    _ev_text(text, out)
+    return sorted(out)
 
 
 def _near(values: List[float], target: float, tol: float) -> bool:
