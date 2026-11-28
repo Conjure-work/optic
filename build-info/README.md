@@ -1,0 +1,3 @@
+# build-info
+
+This directory exists so the image has a place for the one file the deploy writes: `build-info/commit`, holding the git commit being deployed (`git rev-parse HEAD > build-info/commit` before `railway up`). The evaluation copy is deployed with `railway up` from a clean clone, where Railway sets no commit variable, so `/api/health` reported "dev" for a real build; `deployed_commit()` in `app/main.py` now falls back to the first 12 characters of this file. The file is listed in `.gitignore` and is never committed, because a commit that recorded its own hash would be wrong the moment it was made.

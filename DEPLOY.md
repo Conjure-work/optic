@@ -21,6 +21,8 @@ somewhere else. Three structural reasons it cannot host the whole thing:
 One service, built from the `Dockerfile` (`railway.json` pins this so the
 builder cannot guess wrong).
 
+Deploying with `railway up` from a clean clone: run `git rev-parse HEAD > build-info/commit` first, so `/api/health` reports the commit instead of "dev" (the file is gitignored; see `build-info/README.md`).
+
 ### 1. Service
 
 New Project → **Deploy from GitHub repo** → `alexyazji2-boop/optic`.

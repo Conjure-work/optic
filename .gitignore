@@ -22,3 +22,4 @@ data/sec_facts/
 *.mp4
 *.mov
 optic-terminal-logo*.png
+build-info/commit
