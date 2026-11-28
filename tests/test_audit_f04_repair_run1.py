@@ -198,7 +198,7 @@ def _rank(sentence, question=QUESTION, table=TABLE, cash=CASH):
     ("Operating cash flow was the second lowest of the five quarters.",
      "the table gives Q4 FY26 operating cash flow as the lowest of its 5 rows"),
     ("Q4 FY26 free cash flow was the highest of the five quarters.",
-     "the table gives Q4 FY26 free cash flow as number 5 counting from the highest of its 5 rows"),
+     "the table gives Q4 FY26 free cash flow as the fifth highest of its 5 rows"),
     ("Q2 FY26 had the highest capital spending of the five quarters.", None),
     ("Free cash flow rose from $26.49B to $25.86B.", "it says rose but its own figures go from $26.49B to $25.86B"),
     ("FY26 free cash flow was $136.1B, down from $98.8B in FY25.", "it says down but its own figures go from $98.8B to $136.1B"),

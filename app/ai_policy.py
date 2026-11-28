@@ -1739,12 +1739,16 @@ TABLE_BROKEN_OUT = "A table was left out here because it did not read whole."
 
 _COUNT_WORD = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
                "eleven": 11, "twelve": 12}
-_ORDINAL = {None: 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3}
-_ORDINAL_SAID = {1: "", 2: "second ", 3: "third "}
-_RANK = re.compile(r"\bthe\s+(?:(?P<ord>second|third|2nd|3rd)[- ])?(?P<word>lowest|smallest|highest|largest|biggest)\s+"
-                   r"(?:(?P<series>[a-z][a-z /&-]{2,40}?)\s+)?(?:of|among|in)\s+(?:the\s+|all\s+)?(?:(?:last|past)\s+)?"
-                   r"(?P<n>two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d{1,2})\s+"
-                   r"(?:quarters|years|periods|rows)\b", _I)
+_ORDINAL = {None: 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5, "5th": 5}
+_ORDINAL_SAID = {1: "", 2: "second ", 3: "third ", 4: "fourth ", 5: "fifth "}
+_COUNT = r"(?P<n>two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d{1,2})"
+# Live check on 98ae72a, run 5: "Capital spending of $2.24B was the third lowest of the five." was not read at all,
+# for two reasons: the set had no noun ("of the five") and the subject was a figure. The noun is now optional when
+# the count ends the clause, and a figure may stand for the row (see _rank_reason).
+_RANK = re.compile(r"\bthe\s+(?:(?P<ord>second|third|fourth|fifth|2nd|3rd|4th|5th)[- ])?"
+                   r"(?P<word>lowest|smallest|highest|largest|biggest)\s+"
+                   r"(?:(?P<series>[a-z][a-z /&-]{2,40}?)\s+)?(?:of|among|in)\s+(?:the\s+|all\s+)?(?:(?:last|past)\s+)?" + _COUNT +
+                   r"(?:\s+(?:quarters|years|periods|rows)\b|(?=\s*(?:[.,;:)]|$))|(?=\s+(?:shown|listed|here|above|below|in\s+the\s+table)\b))", _I)
 _QTR_YEAR = r"(?:(?:fy|fiscal(?:\s+year)?)\s*'?(\d{4}|\d{2})|((?:19|20)\d{2}))"
 _QTR = re.compile(r"\bQ([1-4])\s*" + _QTR_YEAR + r"\b", _I)
 _QTR_BARE = re.compile(r"\bQ([1-4])\b", _I)
@@ -1752,6 +1756,7 @@ _QTR_LABEL = r"q[1-4](?:\s*(?:(?:fy|fiscal(?:\s+year)?)\s*'?(?:\d{4}|\d{2})|(?:1
 _RANK_UNSURE = re.compile(r"\b(?:if|would|could|might|may|not|never|no|one\s+of|among|near|nearly|almost|close\s+to|"
                           r"tied|joint)\b|n't", _I)
 _MONEY = r"\$\s?\d[\d,]*(?:\.\d+)?\s?(?:trillion|billion|million|thousand|tn|bn|[TBMK])?\b"
+_FIGURE = r"(?:\$\s?\d[\d,]*(?:\.\d+)?\s?(?:trillion|billion|million|thousand|tn|bn|[tbmk])?\b|\d[\d,]*(?:\.\d+)?\s?(?:%|percent\b))"
 _DIR_UP = ("rose", "risen", "rises", "increased", "increases", "grew", "grows", "climbed", "climbs", "jumped", "up")
 _DIR_DOWN = ("fell", "fallen", "falls", "declined", "declines", "decreased", "decreases", "dropped", "drops", "shrank",
              "slipped", "down")
@@ -1760,6 +1765,21 @@ _DIR_BREAK = re.compile(r"[;:$]|\b(?:while|but|whereas|and|not|never|no|if|would
 _FROM_TO = re.compile(r"\bfrom\s+(?P<a>" + _MONEY + r")(?:\s+in\s+[A-Za-z0-9 ]{1,12}?)?\s+to\s+(?P<b>" + _MONEY + r")", _I)
 _WAS_FROM = re.compile(r"(?P<b>" + _MONEY + r")(?:\s+(?:in|for)\s+[A-Za-z0-9 ]{1,12}?)?\s*,?\s*\(?\s*(?P<verb>up|down)\s+from\s+"
                        r"(?P<a>" + _MONEY + r")(?!\s+to\b)", _I)
+# a heading that carries the unit for a column of bare numbers: "Free cash flow ($B)", "Operating margin (%)"
+_HEAD_UNIT = re.compile(r"\(\s*(?:in\s+)?(?:[$€£]|usd)?\s*(?P<unit>bn|b|billions?|mn|m|millions?|k|thousands?|tn|t|trillions?|%|percent|pct)\s*\)", _I)
+_HEAD_SCALE = {"bn": 1e9, "b": 1e9, "billion": 1e9, "mn": 1e6, "m": 1e6, "million": 1e6, "k": 1e3, "thousand": 1e3,
+               "tn": 1e12, "t": 1e12, "trillion": 1e12}
+_SPAN_UP = ("risen", "rose", "increased", "grown", "grew", "climbed", "improved", "widened", "expanded")
+_SPAN_DOWN = ("fallen", "fell", "declined", "decreased", "dropped", "shrunk", "shrank", "slid", "narrowed", "contracted")
+_SPAN_EVERY = re.compile(r"\b(?:each|every)\s+(?:quarter|period)\b|\bquarter\s+after\s+quarter\b|\bin\s+(?:each|every)\s+of\b|"
+                         r"\b(?:steadily|consistently)\b", _I)
+_SPAN_RUN = re.compile(r"\b(?:for\s+)?" + _COUNT + r"\s+(?:straight|consecutive|successive)\s+quarters\b|\b(?:for\s+)?"
+                       r"(?P<n2>two|three|four|five|six|seven|eight|\d{1,2})\s+quarters\s+(?:in\s+a\s+row|running)\b", _I)
+_SPAN_WINDOW = re.compile(r"\b(?:over|across|in|during|through)\s+(?:the\s+|all\s+)?(?:(?:last|past|latest)\s+)?" + _COUNT + r"\s+quarters\b", _I)
+# words that fence a claim to part of the span, or make it conditional: a sentence with one is never read as "every"
+_SPAN_PART = re.compile(r"\b(?:except|apart\s+from|aside\s+from|other\s+than|but|until|before|after|then|since|mostly|"
+                        r"largely|generally|broadly|with\s+(?:one|two|a|an)\b|not|never|no|if|would|could|might|may)\b|n't", _I)
+_SPAN_UNSURE = re.compile(r"\b(?:not|never|no|if|would|could|might|may|until|before|after|then|since|from)\b|n't", _I)
 
 
 def _cells(line: str) -> List[str]:
@@ -1777,30 +1797,115 @@ def _row_key(cell: str) -> Tuple[Any, ...]:
     return ("t", _plain(cell))
 
 
+def _time_order(keys: List[Tuple[Any, ...]]) -> Optional[List[int]]:
+    """Row indexes oldest to newest, when every row is a fiscal quarter and they are consecutive; else None."""
+    if not keys or any(k[0] != "q" for k in keys):
+        return None
+    order = sorted(range(len(keys)), key=lambda i: keys[i][2] * 4 + keys[i][1])
+    serial = [keys[i][2] * 4 + keys[i][1] for i in order]
+    return order if all(b - a == 1 for a, b in zip(serial, serial[1:])) else None
+
+
+def _column(head_raw: str, cells: List[str]) -> Optional[Dict[str, Any]]:
+    """{kind, values, steps, said} for a column whose every cell is one positive figure of one kind, else None. A
+    bare number counts when the heading carries its unit (live run 1: "Capital spending ($B)" over "2.24")."""
+    if any(re.search(r"[-−]", c) for c in cells):
+        return None
+    figs = [figures_in(c) for c in cells]
+    if all(len(f) == 1 for f in figs) and not any("(" in c for c in cells):
+        if len({f[0]["kind"] for f in figs}) != 1 or not all(f[0]["values"][0] > 0 for f in figs):
+            return None
+        return {"kind": figs[0][0]["kind"], "values": [f[0]["values"][0] for f in figs], "steps": [f[0]["step"] for f in figs],
+                "said": cells}
+    unit = _HEAD_UNIT.search(head_raw)
+    if not unit or not all(_BARE_NUM.match(c) for c in cells):
+        return None
+    u = unit.group("unit").lower()
+    pct = u in ("%", "percent", "pct")
+    scale = 1.0 if pct else _HEAD_SCALE[u[:-1] if u.endswith("s") and u[:-1] in _HEAD_SCALE else u]
+    nums = [re.sub(r"[^\d.]", "", c) for c in cells]
+    vals = [float(x) * scale for x in nums]
+    if not all(v > 0 for v in vals):
+        return None
+    return {"kind": "percent" if pct else "money", "values": vals, "said": cells,
+            "steps": [0.5 * (10 ** -(len(x.split(".")[1]) if "." in x else 0)) * scale for x in nums]}
+
+
 def _rank_table(units: List[Dict[str, Any]], sources: List[Tuple[Dict[str, Any], List[float]]]) -> Optional[Dict[str, Any]]:
     """The one table a rank can be checked against, or None: exactly one table in the answer, three rows or more,
     every row supported (a row grounding takes out changes the count the claim names), row labels all different.
-    `cols` holds only columns whose every cell is one positive figure of one kind."""
+    `cols` holds only columns whose every cell is one positive figure of one kind; `time` is the rows oldest to
+    newest when they are consecutive fiscal quarters."""
     tables = [u for u in units if u["kind"] == "table"]
     parts = _table_parts(tables[0]["text"]) if len(tables) == 1 else None
     if not parts or len(parts[2]) < 3:
         return None
-    heads, rows = [_plain(c) for c in _cells(parts[0])], [_cells(r) for r in parts[2]]
+    raw = _cells(parts[0])
+    heads, rows = [_plain(c) for c in raw], [_cells(r) for r in parts[2]]
     if any(len(r) != len(heads) for r in rows) or any(_check_figures(r, sources, [])[0] for r in parts[2]):
         return None
     keys = [_row_key(r[0]) for r in rows]
     if len(set(keys)) != len(keys):
         return None
-    cols: Dict[str, List[float]] = {}
+    cols: Dict[str, Dict[str, Any]] = {}
     for ci in range(1, len(heads)):
         if len(heads[ci]) < 3 or heads.count(heads[ci]) != 1:
             continue
-        figs = [figures_in(r[ci]) for r in rows]
-        if any(len(f) != 1 or re.search(r"[-−(]", r[ci]) for f, r in zip(figs, rows)):
-            continue
-        if len({f[0]["kind"] for f in figs}) == 1 and all(f[0]["values"][0] > 0 for f in figs):
-            cols[heads[ci]] = [f[0]["values"][0] for f in figs]
-    return {"keys": keys, "labels": [r[0] for r in rows], "cols": cols} if cols else None
+        col = _column(raw[ci], [r[ci] for r in rows])
+        if col:
+            cols[heads[ci]] = col
+    return {"keys": keys, "labels": [r[0] for r in rows], "cols": cols, "time": _time_order(keys), "what": "table"} if cols else None
+
+
+_BLOCK_SERIES = (("operating cash flow", "operating_cash_flow"), ("capital spending", "capital_spending"),
+                 ("free cash flow", "free_cash_flow"))
+
+
+def _find_cash_block(node: Any, depth: int = 0) -> Optional[Dict[str, Any]]:
+    if depth > _EV_DEPTH:
+        return None
+    if isinstance(node, dict):
+        q = node.get("quarters")
+        if isinstance(q, list) and q and all(isinstance(r, dict) and "free_cash_flow" in r and "period" in r for r in q):
+            return node
+        kids = list(node.values())
+    elif isinstance(node, (list, tuple)):
+        kids = list(node)
+    elif isinstance(node, str) and ("quarters" in node and "free_cash_flow" in node):
+        kids = []
+        for m in re.finditer(r"[\[{]", node):
+            try:
+                kid, _ = _JSON.raw_decode(node, m.start())
+            except ValueError:
+                continue
+            kids.append(kid)
+            break                       # the outermost JSON value in the string holds the rest
+    else:
+        return None
+    for k in kids:
+        hit = _find_cash_block(k, depth + 1)
+        if hit:
+            return hit
+    return None
+
+
+def _block_table(context_text: str, tool_texts: List[Tuple[Dict[str, Any], str]]) -> Optional[Dict[str, Any]]:
+    """The cash flow block's quarters as a table to check against, for an answer that has no table of its own. Only
+    quarters with all three figures; three or more; a series with a figure below zero is left out."""
+    block = None
+    for text in [context_text] + [body for _, body in tool_texts]:
+        block = block or _find_cash_block(str(text or ""))
+    rows = [r for r in ((block or {}).get("quarters") or []) if all(isinstance(r.get(f), (int, float)) for _, f in _BLOCK_SERIES)]
+    keys = [_row_key(str(r.get("period") or "")) for r in rows]
+    if len(rows) < 3 or len(set(keys)) != len(keys):
+        return None
+    cols = {}
+    for name, field in _BLOCK_SERIES:
+        vals = [float(r[field]) for r in rows]
+        if all(v > 0 for v in vals):
+            # a prose figure is matched at its own rounding, so the block's step is nil
+            cols[name] = {"kind": "money", "values": vals, "steps": [0.0] * len(vals), "said": ["{:,.0f}".format(v) for v in vals]}
+    return {"keys": keys, "labels": [str(r["period"]) for r in rows], "cols": cols, "time": _time_order(keys), "what": "data"} if cols else None
 
 
 def _rows_named(text: str, table: Dict[str, Any]) -> Tuple[set, set]:
@@ -1828,6 +1933,22 @@ def question_row(question: str, table: Optional[Dict[str, Any]]) -> Optional[Tup
     return hit[0] if len(hit) == 1 and len(full) == 1 else None
 
 
+def _figure_rows(figure: str, table: Dict[str, Any], series: Optional[str]) -> List[Tuple[str, int]]:
+    """[(column, row)] whose cell is the figure at the rounding the two were written with."""
+    figs = figures_in(figure)
+    if len(figs) != 1:
+        return []
+    v, step = figs[0]["values"][0], figs[0]["step"]
+    hits = []
+    for name, col in table["cols"].items():
+        if (series and name != series) or col["kind"] != figs[0]["kind"]:
+            continue
+        for i, (cv, cs) in enumerate(zip(col["values"], col["steps"])):
+            if abs(cv - v) <= max(step, cs) * 1.0001:
+                hits.append((name, i))
+    return hits
+
+
 def _rank_reason(sent: str, before: str, table: Optional[Dict[str, Any]], qkey: Optional[Tuple[Any, ...]]) -> Optional[str]:
     """Why a rank claim is wrong, or None when it is right or cannot be pinned to one row and one column."""
     if not table or sent.rstrip().endswith("?"):
@@ -1844,7 +1965,8 @@ def _rank_reason(sent: str, before: str, table: Optional[Dict[str, Any]], qkey: 
     literal = [re.escape(k[1]) for k in table["keys"] if k[0] == "t" and len(k[1]) >= 2]
     label = "(?:" + "|".join([_QTR_LABEL] + sorted(literal, key=len, reverse=True)) + ")"
     heads = "(?:" + "|".join(re.escape(h) for h in sorted(table["cols"], key=len, reverse=True)) + ")"
-    named = None
+    verb = r"\s+(?:was|is|came in as|ranked as|ranked|stood as)(?:\s+also)?"
+    named, figure = None, None
     if m.group("series"):
         series = _plain(m.group("series"))
         shape = re.fullmatch(r"(?P<label>" + label + r")\s+(?:had|posted|produced|recorded|saw)", pre)
@@ -1853,11 +1975,14 @@ def _rank_reason(sent: str, before: str, table: Optional[Dict[str, Any]], qkey: 
         named = shape.group("label")
     else:
         shape = re.fullmatch(r"(?:(?:in|for)\s+)?(?:(?P<label>" + label + r")(?:'s)?\s*,?\s+)?(?:(?:the|its)\s+)?(?P<series>" + heads +
-                             r")(?:\s+(?:in|for)\s+(?P<label2>" + label + r"))?\s+(?:was|is|came in as|ranked as|ranked|stood as)"
-                             r"(?:\s+also)?", pre)
+                             r")(?:\s+(?:of|at)\s+(?P<figure>" + _FIGURE + r"))?(?:\s+(?:in|for)\s+(?P<label2>" + label + r"))?" + verb, pre)
+        if not shape:
+            # the figure alone, or with its series after it: "$2.24B was ...", "$2.24B of capital spending was ..."
+            shape = re.fullmatch(r"(?:(?:at|the)\s+)?(?P<figure>" + _FIGURE + r")(?:\s+(?:of|in)\s+(?P<series>" + heads + r"))?"
+                                 r"(?P<label>(?!x)x)?(?P<label2>(?!x)x)?" + verb, pre)
         if not shape or (shape.group("label") and shape.group("label2")):
             return None
-        series, named = shape.group("series"), shape.group("label") or shape.group("label2")
+        series, named, figure = shape.group("series"), shape.group("label") or shape.group("label2"), shape.group("figure")
     if re.match(r"\W*(?:(?:shown|listed|here|above|below|in the table)\W*)?(?:in|for|during)\s+" + label + r"\b",
                 sent[m.end():].lower()):
         return None                     # "the lowest of the five quarters in Q2": the row is named after the claim
@@ -1873,14 +1998,21 @@ def _rank_reason(sent: str, before: str, table: Optional[Dict[str, Any]], qkey: 
             row = same[0]
         elif qkey in [keys[i] for i in same]:
             row = keys.index(qkey)
-    elif named is None and qkey in keys:
+    elif named is None and figure is None and qkey in keys:
         # no row named: the row the question asks about, unless the text just before points at another row
         bfull, bbare = _rows_named(before, table)
         if not (bfull - {qkey}) and not (bbare - ({qkey[1]} if qkey[0] == "q" else set())):
             row = keys.index(qkey)
+    if figure is not None:
+        # the figure names the row: one cell only, in the named column (or in the whole table when none is named),
+        # and the same row as a label beside it. Two cells that read the same leave the sentence alone.
+        hits = _figure_rows(figure, table, series)
+        if len(hits) != 1 or (named is not None and row != hits[0][1]):
+            return None
+        series, row = hits[0]
     if row is None:
         return None
-    vals = table["cols"][series]
+    vals = table["cols"][series]["values"]
     v = vals[row]
     if any(i != row and abs(o - v) <= 0.01 * max(o, v) for i, o in enumerate(vals)):
         return None                     # within rounding of another row: the rank is not safe to call
@@ -1890,7 +2022,70 @@ def _rank_reason(sent: str, before: str, table: Optional[Dict[str, Any]], qkey: 
         return None
     word = m.group("word").lower()
     place = ("the " + _ORDINAL_SAID[actual] + word) if actual in _ORDINAL_SAID else "number {} counting from the {}".format(actual, word)
-    return "the table gives {} {} as {} of its {} rows".format(table["labels"][row], series, place, n)
+    return "the {} gives {} {} as {} of its {} {}".format(table["what"], table["labels"][row], series, place, n,
+                                                          "rows" if table["what"] == "table" else "quarters")
+
+
+def _span_reason(sent: str, table: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Why a direction over several quarters is wrong ("rose each quarter", "has fallen over the last four
+    quarters"), or None. Read against one column of the table in time order. Two claims only: every move went one
+    way, and the span ended above or below where it began. "With one dip" and the like are not read (a dip may be
+    one quarter or a run of them)."""
+    if not table or not table.get("time") or sent.rstrip().endswith("?"):
+        return None
+    clean = " ".join(re.sub(r"[*_`]", "", re.sub(r"^\s*(?:[-*+•]|\d{1,2}[.)])\s+", "", sent)).lower().split())
+    heads = "(?:" + "|".join(re.escape(h) for h in sorted(table["cols"], key=len, reverse=True)) + ")"
+    m = re.search(r"(?:^|[,;]\s+)(?:for\s+[a-z0-9.]{1,6},\s+)?(?:the\s+|its\s+)?(?P<series>" + heads + r")\s+(?:has\s+|have\s+|had\s+)?"
+                  r"(?:(?:steadily|consistently)\s+)?(?P<verb>" + "|".join(_SPAN_UP + _SPAN_DOWN) + r")\b(?P<tail>[^.;]*)", clean)
+    if not m or len(re.findall(heads, clean)) != 1:
+        return None
+    up = m.group("verb") in _SPAN_UP
+    col = table["cols"][m.group("series")]
+    seq = [col["values"][i] for i in table["time"]]
+    said = [col["said"][i] for i in table["time"]]
+    flat = lambda a, b: abs(b - a) <= 0.001 * max(a, b)
+    moves = [0 if flat(a, b) else (1 if b > a else -1) for a, b in zip(seq, seq[1:])]
+    whole = clean[m.start():]
+    run, window, every = _SPAN_RUN.search(whole), _SPAN_WINDOW.search(whole), _SPAN_EVERY.search(whole)
+    count = lambda g: _COUNT_WORD.get(g) or (int(g) if g.isdigit() else 0)
+    want = 1 if up else -1
+    if run:
+        if _SPAN_UNSURE.search(clean[:m.start("verb")]):
+            return None
+        need, best, cur = count(run.group("n") or run.group("n2")) - 1, 0, 0
+        for mv in moves:
+            cur = cur + 1 if mv == want else 0
+            best = max(best, cur)
+        # "three straight quarters" is read as two moves, the reading kindest to the sentence
+        if need < 1 or best >= need:
+            return None
+        return "the {}'s {} runs {} oldest to newest, with no {} quarters {} in a row".format(
+            table["what"], m.group("series"), ", ".join(said), run.group("n") or run.group("n2"), "up" if up else "down")
+    spans = [moves]
+    if window:
+        k = count(window.group("n"))
+        # "the last four quarters" is four figures (three moves) or four moves: wrong only if wrong both ways
+        spans = [moves[-(k - 1):] if 2 <= k <= len(seq) else None, moves[-k:] if 1 <= k <= len(moves) else None]
+        if all(s is None for s in spans):
+            return None
+        ends = [(seq[-k], seq[-1]) if 2 <= k <= len(seq) else None, (seq[-k - 1], seq[-1]) if 1 <= k <= len(moves) else None]
+    if every:
+        if _SPAN_PART.search(clean):
+            return None
+        if all(s is None or any(mv == -want for mv in s) for s in spans):
+            return "the {}'s {} runs {} oldest to newest, which is not {} every quarter".format(
+                table["what"], m.group("series"), ", ".join(said), "up" if up else "down")
+        return None
+    if not window or _SPAN_UNSURE.search(clean):
+        return None
+    for e in ends:
+        if e is None:
+            continue
+        a, b = e
+        if abs(b - a) <= 0.01 * max(a, b) or (b > a) == up:
+            return None
+    return "the {}'s {} runs {} oldest to newest, and ends {} where that span began".format(
+        table["what"], m.group("series"), ", ".join(said), "below" if up else "above")
 
 
 def _direction_reason(sent: str) -> Optional[str]:
@@ -1926,7 +2121,7 @@ def claim_reason(statement: str, before: str = "", table: Optional[Dict[str, Any
     """The first rank or direction in a statement that its own figures contradict, said plainly, or None."""
     seen = before
     for gap, sent in _sentence_spans(statement):
-        why = _rank_reason(sent, seen, table, qkey) or _direction_reason(sent)
+        why = _rank_reason(sent, seen, table, qkey) or _direction_reason(sent) or _span_reason(sent, table)
         if why:
             return why
         seen = seen + " " + sent
@@ -1958,7 +2153,8 @@ def ground(answer: str, context_text: str, tool_texts: List[Tuple[Dict[str, Any]
     blocks_kept: List[Dict[str, Any]] = []
     claims = 0
     lead, units, trail = _units(answer)
-    table = _rank_table(units, sources)
+    tables = [u for u in units if u["kind"] == "table"]
+    table = _rank_table(units, sources) if tables else _block_table(context_text, tool_texts)
     qkey = question_row(question, table)
     out: List[Dict[str, Any]] = []
     heading = ""

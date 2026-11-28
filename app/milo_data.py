@@ -249,6 +249,70 @@ def _cash_row(period: Any, end: Any, values: Dict[str, Any]) -> Dict[str, Any]:
             "free_cash_flow": values["free_cash_flow"]}
 
 
+# ---- the order of the quarters, worked out here (audit F04, live check on 98ae72a, 2026-11-28)
+#
+# Run 5 called $2.24B the third lowest of five capital spending figures; it is the second. Run 1 called $51.55B
+# "about twice any other quarter"; it is 1.6 times the next. The figures were right both times and the comparison
+# was the model's own. The block now carries the comparisons, so the words come from data: nothing below is a new
+# figure except `highest_times_next`, and every period label is one the block already has.
+ORDER_SAID = ("Worked out by Optic from the quarters in this block; take rank, extreme and direction words from here and "
+              "never rank or compare by eye. `ascending` lists the periods from the lowest figure to the highest, so "
+              "the order of any quarters you show is the order they appear in it. `latest_five` and `latest_four` give "
+              "each period's place among the latest five and the latest four quarters. `moves` runs oldest to newest, "
+              "one entry for each quarter-on-quarter change. `net` compares the oldest and the newest quarter of each "
+              "window. capital_spending is ranked as a positive amount. A series with `unavailable` has no order: give "
+              "its figures and no rank.")
+_ORDER_SERIES = ("operating_cash_flow", "capital_spending", "free_cash_flow")
+_PLACE_ORDINAL = ("", "second ", "third ", "fourth ")
+
+
+def _place(rank: int, n: int) -> str:
+    """rank 1 is the lowest of n. The lower half counts up from the lowest, the upper half down from the highest."""
+    return _PLACE_ORDINAL[rank - 1] + "lowest" if rank <= (n + 1) // 2 else _PLACE_ORDINAL[n - rank] + "highest"
+
+
+def series_order(periods: List[Any], values: List[Any]) -> Dict[str, Any]:
+    """The order of one series over its latest unbroken run of quarters. `periods` and `values` are newest first,
+    as the block lists them. Under three quarters, or two equal figures, gives {"unavailable": why} instead."""
+    run: List[Tuple[str, float]] = []
+    for p, v in zip(periods, values):
+        if not _is_number(v):
+            break
+        run.append((str(p), float(v)))
+    run = run[:8]
+    if len(run) < 3:
+        return {"unavailable": "fewer than three quarters in a row have this figure"}
+    if len({v for _, v in run}) != len(run):
+        return {"unavailable": "two quarters have the same figure"}
+
+    def places(window: List[Tuple[str, float]]) -> Dict[str, str]:
+        ranked = sorted(window, key=lambda pv: pv[1])
+        return {p: _place(ranked.index((p, v)) + 1, len(window)) for p, v in window}
+    asc = sorted(run, key=lambda pv: pv[1])
+    old = list(reversed(run))                      # oldest first
+    out: Dict[str, Any] = {
+        "ascending": [p for p, _ in asc],
+        "lowest": {"period": asc[0][0], "value": asc[0][1]},
+        "highest": {"period": asc[-1][0], "value": asc[-1][1]},
+        "highest_times_next": "{:.1f} times the next highest, {}".format(asc[-1][1] / asc[-2][1], asc[-2][0])
+        if asc[-2][1] > 0 else None,
+        "moves": ["{} to {}: {}".format(a[0], b[0], "up" if b[1] > a[1] else "down") for a, b in zip(old, old[1:])],
+        "net": {},
+    }
+    for name, k in (("latest_five", 5), ("latest_four", 4)):
+        if len(run) >= k:
+            out[name] = places(run[:k])
+            out["net"][name] = "{} to {}: {}".format(run[k - 1][0], run[0][0], "up" if run[0][1] > run[k - 1][1] else "down")
+    return out
+
+
+def cash_order(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"said": ORDER_SAID}
+    for field in _ORDER_SERIES:
+        out[field] = series_order([r.get("period") for r in rows], [r.get(field) for r in rows])
+    return out
+
+
 def cash_flow(statements: Callable[..., Dict[str, Any]], quote: Callable[..., Dict[str, Any]], ticker: str,
               quarters: int = 8, years: int = 4) -> Dict[str, Any]:
     """Operating cash flow, capital expenditure and free cash flow by fiscal quarter and fiscal year (audit
@@ -338,6 +402,7 @@ def cash_flow(statements: Callable[..., Dict[str, Any]], quote: Callable[..., Di
     body.update({
         "as_of": max(with_numbers) if with_numbers else (fiscal_years[0]["period_end"] if fiscal_years else None),
         "quarters": rows,
+        "order": cash_order(rows),
         "basis": {"basis": kind, "fiscal_year": fy_label, "fiscal_year_end": fy_date,
                   "quarters_sum_operating_cash_flow": basis.get("sum"),
                   "fiscal_year_operating_cash_flow": basis.get("annual"), "said": said},

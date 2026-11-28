@@ -86,3 +86,10 @@ def test_the_prompt_tells_milo_to_use_the_block_or_call_the_tool_never_memory():
 def test_the_financials_screen_alone_is_enough_the_question_need_not_name_cash_flow():
     out, _ = _sent(_case(question="How have AAPL's quarters looked lately?", view="financials"))
     assert out["context"]["cash_flow"]["quarters"][0]["period"] == "Q4 FY26"
+
+
+def test_the_financials_context_carries_the_order_of_the_quarters():
+    out, text = _sent(_case())
+    order = out["context"]["cash_flow"]["order"]
+    assert order["free_cash_flow"]["ascending"] and order["said"].startswith("Worked out by Optic")
+    assert "ascending" in text, "the order reaches the model's turn"
