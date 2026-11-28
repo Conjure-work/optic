@@ -257,6 +257,9 @@ reply skimmable first and readable second:
   only when every move went that way. When the moves are mixed, say them as they went: "fell for two quarters, then
   rose in the latest". Before you write "double", "twice" or "half", divide the two figures and write the multiple
   you get: "about 1.6 times".
+* Make these checks before you write the opening line, so the opening line already says what the figures show, and
+  make them silently: never mention a check, and never quote a wording you decided against. Write only the sentence
+  that is true.
 * Give the main thing that argues against the read its own short paragraph, under a heading only when the
   answer has others.
 * End on what would change the read: a level on a closing basis, an event or a figure in the next report. That
@@ -3967,6 +3970,8 @@ def _round_two_checks(amend: Optional[Dict[str, Any]], streamed: str, gate: Any,
 
     * An image or a pasted web address's data: the gate took it out before it was sent; the reader is told, and the
       whole answer is scrubbed once more as the backstop (an address split across two pieces).
+    * Check talk: a sentence about Milo's own check of a wording is taken out and the reader is told (final audit
+      2026-11-28); it is not taken out when the answer would not read whole without it.
     * The expert level's labelled read: an answer longer than a definition at Expert carries "My read" (or
       "interpretation"); when the model left it out the label is put in (ai_policy.label_read) and the reader is
       told; when there is no prose paragraph to put it on, it is logged as flagged.
@@ -3974,12 +3979,24 @@ def _round_two_checks(amend: Optional[Dict[str, Any]], streamed: str, gate: Any,
     text = amend["text"] if amend else streamed
     rules, notes, removed = [], [], 0
     question = meta.get("question") or ""
+    # Final audit 2026-11-28: a sentence in which Milo reports on its own check ("The numbers don't match ...")
+    # reached the reader. This runs on the final text whichever path made it, so it also backstops the rewrite.
+    talked, n_talk, _said = ai_policy.check_talk(text, question)
+    if n_talk:
+        tidy = ai_policy.repair(talked)
+        if tidy.strip() and not ai_policy.integrity(tidy):
+            text, removed = tidy, removed + n_talk
+            rules.append("check_talk")
+            notes.append(ai_policy.talk_note(n_talk))
+            log.warning("ai policy: pulse: took out %s sentence(s) about the check itself", n_talk)
+        else:
+            log.warning("ai policy: pulse: check talk left in: the answer did not read whole without it")
     scrubbed, changes = ai_policy.scrub_echo(text, question)
     if gate.scrubbed or changes:
-        text, removed = scrubbed, gate.scrubbed + changes
+        text, removed = scrubbed, removed + gate.scrubbed + changes
         rules.append("echoed_link")
         notes.append(ai_policy.ECHO_NOTE)
-        log.warning("ai policy: pulse: took out %s image(s) or pasted link payload(s)", removed)
+        log.warning("ai policy: pulse: took out %s image(s) or pasted link payload(s)", gate.scrubbed + changes)
     if meta.get("level") == "expert" and not meta.get("word_cap") and text.strip():
         labelled, how = ai_policy.label_read(text)
         if how == "inserted":
@@ -4262,10 +4279,17 @@ async def stream_chat(
                                           question=question)
                 tidy = ai_policy.repair(second["text"])
                 left = ai_policy.integrity(tidy)
+                # Final audit 2026-11-28: a rewrite can pass grounding and still read as a reply to the instruction:
+                # it quotes a removed statement, repeats a bracketed reason or mentions the instruction. Such a
+                # rewrite is not used.
+                echo = None if (second["removed"] or left) else ai_policy.rewrite_echo(
+                    tidy, grounded["removed_items"], question)
                 if second["removed"]:
                     unused = "{} statement(s) in it failed the same check".format(second["removed"])
                 elif left:
                     unused = "it did not read whole: " + ", ".join(left)
+                elif echo:
+                    unused = echo
                 else:
                     kind, final_text = "rewritten", tidy
             if not kind:
@@ -4337,7 +4361,10 @@ _REWRITE_INSTRUCTION = (
     "figure keeps its unit and its period. Use a table only if every row has its figures, and keep a table whole: its "
     "heading row, its separator row and its rows. Before you call a figure the lowest or the highest, compare it with "
     "every row of your table, and name the row it is about. Keep the follow-up lines at the end. Write the answer "
-    "only, with no mention of this instruction.\n\n"
+    "only, as if it were the first one you wrote. Do not mention this instruction, a check, a correction or an "
+    "earlier draft. Do not repeat or quote any removed statement or any part of one, and do not repeat the reasons "
+    "given below: they are for you, not for the reader. Where a removed statement gave a wrong ranking or direction, "
+    "say what the figures show instead, in your own words.\n\n"
     "Statements removed:\n{listed}")
 
 
