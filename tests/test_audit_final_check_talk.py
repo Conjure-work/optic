@@ -147,3 +147,38 @@ def test_a_run_of_figures_in_a_reason_is_not_an_echo_on_its_own():
                 "why": "the column runs 48.9%, 47.1%, 46.3%, 45.1%, 49.8%"}]
     rewrite = "Operating margin runs 48.9%, 47.1%, 46.3%, 45.1%, 49.8% across the five quarters."
     assert P.rewrite_echo(rewrite, removed, QUESTION) is None
+
+
+# ------------------------------------------------ a removed sentence leaves its neighbours spaced (not glued)
+BAD = "Two costs $99.90B."          # a figure the data does not carry, so ground takes the sentence out
+
+
+@pytest.mark.parametrize("text,want", [
+    ("One is here. " + BAD + " Three is here.", "One is here. Three is here."),
+    (BAD + " Two is here. Three is here.", "Two is here. Three is here."),
+    ("One is here. Two is here. " + BAD, "One is here. Two is here."),
+    ("One is here. " + BAD + "\nThree is here.", "One is here.\nThree is here."),
+    ("One is here.\n" + BAD + " Three is here.", "One is here. Three is here."),
+])
+def test_ground_keeps_the_gap_when_a_sentence_goes(text, want):
+    g = P.ground(text, "{}", [])
+    assert g["removed"] == 1 and g["text"] == want
+
+
+def test_ground_removes_a_list_item_and_keeps_the_others_apart():
+    g = P.ground("Notes:\n\n- One is here.\n- " + BAD + "\n- Three is here.", "{}", [])
+    assert g["text"] == "Notes:\n\n- One is here.\n- Three is here."
+
+
+def test_the_spans_carry_the_real_separator():
+    assert P._sentence_spans("One is here. Two is here.\nThree is here.") == [
+        ("", "One is here."), (" ", "Two is here."), ("\n", "Three is here.")]
+
+
+def test_the_run_1_trimmed_answer_reads_with_correct_spacing(monkeypatch):
+    sent = F.install(monkeypatch, [F.text_round(RUN1_RAW), F.failing_round()])
+    amend = [d for k, d in F.run(RUN1_QUESTION, context={"cash_flow": CASH}) if k == "amend"][0]
+    assert amend["kind"] == "trimmed"
+    import re
+    assert not re.search(r"[a-z0-9][.!?](?=[A-Z])", amend["text"].replace("FY26", "")), amend["text"]
+    assert "Against Q4 FY25, free cash flow fell slightly" in amend["text"]

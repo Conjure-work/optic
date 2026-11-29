@@ -1688,16 +1688,19 @@ def _list_items(text: str) -> List[str]:
 
 
 def _sentence_spans(text: str) -> List[Tuple[str, str]]:
-    """[(gap before, sentence)], the gap being the whitespace the splitter cut at."""
-    out, pos = [], 0
+    """[(gap before, sentence)], the gap being the whitespace the splitter cut at (empty before the first). A
+    paragraph is rebuilt from the kept spans with `"".join((gap if i else "") + s ...)`; the gap used to be reported
+    empty, so a removed sentence glued its neighbours ("One is here.Three is here.", final audit 2026-11-28)."""
+    out, pos, gap = [], 0, ""
     for m in _SENT_SPLIT.finditer(text):
         piece = text[pos:m.start()]
         if piece.strip():
-            out.append((text[pos:pos + len(piece) - len(piece.lstrip())], piece.strip()))
+            out.append((gap, piece.strip()))
+            gap = m.group(0)
         pos = m.end()
     tail = text[pos:]
     if tail.strip():
-        out.append((tail[:len(tail) - len(tail.lstrip())], tail.strip()))
+        out.append((gap, tail.strip()))
     return out
 
 
@@ -2182,22 +2185,6 @@ def _is_check_talk(sent: str, question: str = "") -> bool:
     return False
 
 
-def _spans_with_gaps(text: str) -> List[Tuple[str, str]]:
-    """[(whitespace the splitter cut at, sentence)]. `_sentence_spans` reports no gap (the splitter consumes it), so
-    a paragraph rebuilt from it would glue its sentences together; check talk keeps the real separator."""
-    out, pos, gap = [], 0, ""
-    for m in _SENT_SPLIT.finditer(text):
-        piece = text[pos:m.start()]
-        if piece.strip():
-            out.append((gap, piece.strip()))
-            gap = m.group(0)
-        pos = m.end()
-    tail = text[pos:]
-    if tail.strip():
-        out.append((gap, tail.strip()))
-    return out
-
-
 def check_talk(text: str, question: str = "") -> Tuple[str, int, List[str]]:
     """(text without the sentences that narrate Milo's own check, how many went, those sentences). Tables, headings,
     tags, fences and follow-ups are never read; a list item goes only when it is one such sentence. Text with
@@ -2207,7 +2194,7 @@ def check_talk(text: str, question: str = "") -> Tuple[str, int, List[str]]:
     drop = set()
     for idx, u in enumerate(units):
         if u["kind"] == "paragraph":
-            spans = _spans_with_gaps(u["text"])
+            spans = _sentence_spans(u["text"])
             keep = []
             for gap, sent in spans:
                 if _is_check_talk(sent, question):
