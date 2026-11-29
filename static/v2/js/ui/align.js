@@ -28,30 +28,70 @@ export function alignTable(t) {
 // it (axe scrollable-region-focusable, Pass 2 round two: Financials' congress table scrolls down inside its box, and
 // its earnings table sideways on a phone). Only what this function added is taken off again when the box stops
 // scrolling; a box a page made focusable itself is left as the page made it.
-// Distinct names (round three, the scanner's item on Financials: several boxes in one section all read "Financials,
-// table"). The table's own caption first; else the nearest heading before the box inside its section or fold (a
-// figure's caption, an h3 or h4 under the section's h2); else the fold's summary or the section's heading. A name
-// still shared with another scrolling box on the page gets its place added: "Balance sheet, table 2 of 3".
+// Names (round three, then the final audit run 2026-11-27). Round three: several boxes in one section all read
+// "Financials, table", so a box is named by its own caption, else the nearest heading before it, and a name still
+// shared gets its place added ("Balance sheet, table 2 of 3"). The final run measured two faults left in that, at 375 px:
+// Earnings' growth fold was named with a sentence cut mid-clause ("... to $114.5B in Q4 FY26 (t, table 1 of 2"), and
+// Financials' four segment boxes were all "Revenue, by geography: View data" and told apart only by number. Three rules:
+// a name is complete (whole words, a short lead clause; never a cut word); a neighbouring figure's heading names that
+// figure, not a box outside it; and the heading over a table inside a fold names that table, "View data" being used
+// only when the fold holds no heading of its own.
 const textOf = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+const NAME_MAX = 60;
+/** A complete short name: the whole text when it fits; else its lead clause; else whole words, never a cut word. */
+export function shortName(text, max = NAME_MAX) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  const lead = t.split(/[:.;]\s|\s\(/)[0].trim();          // "$114.5B" has no space after its point, so it is not split
+  if (lead.length >= 8 && lead.length <= max) return lead;
+  const cut = t.slice(0, max + 1), at = cut.lastIndexOf(' ');
+  return cut.slice(0, at > 0 ? at : max).replace(/[\s,;:.(\[\u201c"'-]+$/, '');
+}
+/** Two parts at most, each complete; when the pair is too long the more specific one stands alone. */
+export function joinName(parts) {
+  const p = parts.map((x) => shortName(x)).filter(Boolean);
+  const all = p.join(': ');
+  return all.length <= 80 || p.length < 2 ? all : p[p.length - 1];
+}
+// a caption's own heading; else the caption when it is short; a caption that is one long sentence names nothing
+function capName(cap) {
+  const h = cap.querySelector('h2, h3, h4, h5, .milo-fig-h, .t-label');
+  if (h) return textOf(h);
+  const t = textOf(cap);
+  return t.length <= NAME_MAX ? t : '';
+}
 function nearestHeading(el) {
   // the heading that comes last before `el` inside its figure or section (a figure's caption, an h3 or h4 under the h2)
   const fig = el.closest('figure');
-  if (fig && fig.querySelector(':scope > figcaption')) return textOf(fig.querySelector(':scope > figcaption'));
+  const own = fig && fig.querySelector(':scope > figcaption');
+  if (own && capName(own)) return capName(own);
   const scope = (el.parentElement || el).closest('section, figure');
   if (!scope) return '';
   let best = '';
-  scope.querySelectorAll('h2, h3, h4, figcaption').forEach((h) => { if ((h.compareDocumentPosition(el) & 4) && !h.contains(el)) best = textOf(h) || best; });
+  scope.querySelectorAll('h2, h3, h4, figcaption').forEach((h) => {
+    if (!(h.compareDocumentPosition(el) & 4) || h.contains(el)) return;
+    if (h.closest('figure') && !h.closest('figure').contains(el)) return;
+    if (h.closest('details') && !h.closest('details').contains(el)) return;
+    best = (h.tagName === 'FIGCAPTION' ? capName(h) : textOf(h)) || best;
+  });
+  return best;
+}
+// the heading over a table inside its own fold: what the table is, where the fold's summary only says "View data"
+function innerHeading(det, sc) {
+  let best = '';
+  det.querySelectorAll('h3, h4, h5').forEach((h) => { if ((h.compareDocumentPosition(sc) & 4) && h.closest('details') === det) best = textOf(h) || best; });
   return best;
 }
 export const nameFor = (sc) => {
   const cap = textOf(sc.querySelector('caption'));
-  if (cap) return `${cap.slice(0, 80)}, table`;
-  // a fold's summary ("View data") says nothing on its own: the heading before the fold names what it holds
+  if (cap) return `${shortName(cap)}, table`;
   const det = sc.closest('details');
   const sum = det ? textOf(det.querySelector(':scope > summary')) : '';
+  const inner = det ? innerHeading(det, sc) : '';
   const head = nearestHeading(det || sc);
-  const t = [head, sum].filter(Boolean).join(': ') || textOf((sc.closest('section') || {}).querySelector?.('h2, h3'));
-  return t ? `${t.slice(0, 80)}, table` : 'Table';
+  // a heading over the table inside the fold says what the table is; "View data" is used only when there is none
+  const t = joinName(inner ? [head, inner] : [head, sum]) || shortName(textOf((sc.closest('section') || {}).querySelector?.('h2, h3')));
+  return t ? `${t}, table` : 'Table';
 };
 /** Number the boxes that would otherwise share a name, in page order. */
 function distinct(root) {
