@@ -117,6 +117,9 @@ def _seed_events(now):
     usage.record("home_stock_open", b, symbol="AAPL", source_screen="home", level="advanced", now=now)
     usage.record("home_stock_open", a, symbol="MSFT", source_screen="home", level="beginner", now=now)
     usage.record("milo_question", a, source_screen="financials", level="intermediate", now=now - timedelta(days=2))
+    # the report counts questions from `milo_questions` (as the Metrics page does), so the event has its row
+    db.execute("INSERT INTO milo_questions (at, user_id, kind) VALUES (?, NULL, 'chat')",
+               ((now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),))
 
 
 def test_the_owner_reads_counts_per_week_and_over_thirty_days(monkeypatch):
