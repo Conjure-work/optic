@@ -126,7 +126,7 @@ def test_the_three_accessibility_items():
     assert "--c-toast-bad: #8e2b1b;" in tok
     assert '.toast[data-kind="bad"] { background: var(--c-toast-bad); color: var(--c-on-scene); }' in (V2 / "css" / "pages.css").read_text()
     align = (JS / "ui/align.js").read_text()
-    assert "function distinct(root)" in align and "distinct(root);" in align and "[head, sum].filter(Boolean).join(': ')" in align
+    assert "function distinct(root)" in align and "distinct(root);" in align and "joinName(inner ? [head, inner] : [head, sum])" in align
 
 
 def test_toast_failure_kind_contrast_is_aa_against_its_text():
