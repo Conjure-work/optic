@@ -156,3 +156,105 @@ def test_unavailable_says_so_on_all_three_and_never_neutral_even_or_no_net(chrom
         assert not got["page"].errors
     finally:
         got["ctx"].close()
+
+
+# ------------------------------------------------------------------ F03 and F04: the names of the scrolling table boxes
+PHONE_375 = {"width": 375, "height": 812}
+NAMES = "() => [...document.querySelectorAll('.tscroll[data-scroll-stop]')].map((b) => b.getAttribute('aria-label'))"
+# every heading, summary and caption on the page, as the whole trimmed text a name part may equal, and shortName of each
+PARTS = """async () => {
+  const shortName = (await import('/v2/js/ui/align.js')).shortName || ((x) => x);   // the whole text before shortName existed
+  const t = (e) => e.textContent.replace(/\\s+/g, ' ').trim();
+  const all = [...document.querySelectorAll('h2, h3, h4, h5, summary, caption')].map(t);
+  return { all, short: all.map((x) => shortName(x)) };
+}"""
+TAIL = re.compile(r", table( \d+ of \d+)?$")
+
+
+def _growth():
+    q = [("2026-09-30", 114.5e9, 12.2, 27.5e9, 9.0, 47.1, 33.2), ("2026-06-30", 102.5e9, 9.5, 24.5e9, 7.0, 46.5, 32.4),
+         ("2026-03-31", 99.0e9, 8.0, 23.0e9, 6.1, 46.1, 31.8), ("2025-12-31", 124.3e9, 11.0, 36.3e9, 10.3, 47.0, 33.9)]
+    row = lambda r: {"period": r[0], "revenue": r[1], "revenue_yoy_pct": r[2], "net_income": r[3], "net_income_yoy_pct": r[4],
+                     "gross_margin_pct": r[5], "operating_margin_pct": r[6]}
+    return {"basis": "GAAP", "quarterly": [row(r) for r in q],
+            "annual": [row(r) for r in (("2025-09-27", 416e9, 6.0, 112e9, 4.0, 46.9, 31.5), ("2024-09-28", 391e9, 2.0, 94e9, -3.0, 46.2, 31.5))],
+            "forward": [{"period": "+1q", "label": "Next quarter", "eps_avg": 1.9, "eps_growth_pct": 5.0, "revenue_avg": 120e9,
+                         "revenue_label": "$120.0B", "revenue_growth_pct": 4.8, "eps_analysts": 30}]}
+
+
+def _segments():
+    ends = ["2021-09-25", "2022-09-24", "2023-09-30", "2024-09-28", "2025-09-27", "2026-09-26"]
+    rows = lambda *ms: [{"member": m, "values": [10e9 * (i + 2) + 1e9 * j for j in range(6)]} for i, m in enumerate(ms)]
+    mk = lambda axis, label, metric, mlabel, *ms: {
+        "axis": axis, "axis_label": label, "metric": metric, "metric_label": mlabel, "annual_only": True,
+        "annual": {"ends": ends, "rows": rows(*ms)}, "reported": {"year": [{"value": 1e11, "form": "10-K"}] * 6}}
+    return {"available": True, "ticker": "AAPL", "quarters": [], "basis": "GAAP", "filings_read": 4, "filings_listed": 4, "filings_unread": 0,
+            "tables": [], "annual_only_tables": [
+                mk("segment", "By business segment", "revenue", "Revenue", "Americas", "Europe", "Greater China", "Japan"),
+                mk("segment", "By business segment", "operating_income", "Operating income", "Americas", "Europe", "Greater China", "Japan"),
+                mk("geography", "By geography", "revenue", "Revenue", "United States", "China", "Other countries", "Europe"),
+                mk("product", "By product", "revenue", "Revenue", "iPhone", "Services", "Mac", "iPad")]}
+
+
+def _names(chrome, server, stub, where, folds, viewport=PHONE_375):
+    """The aria-label of every focusable table box on a page, with its folds opened; also the page's own headings."""
+    from tests.e2e.test_pass2_milo_view import statements_payload
+    from tests.e2e.visual_fixtures import _json, earnings_payload, route_company
+    stub.reset("ok")
+    _, jar = make_account(server)
+    ctx, page = open_page(chrome, server, level="advanced", viewport=viewport, cookies=jar, store={PERIOD_KEY: "quarter"})
+    route_company(page)
+    serve(page, statements_payload())
+    page.route(re.compile(r".*/api/earnings/AAPL(\?.*)?$"), lambda r: _json(r, dict(earnings_payload(), growth=_growth())))
+    page.route(re.compile(r".*/api/segments/AAPL(\?.*)?$"), lambda r: _json(r, _segments()))
+    page.goto(server["base"] + "/#/AAPL/" + where, wait_until="domcontentloaded")
+    page.wait_for_selector(folds[0], timeout=30000)
+    for sel in folds:
+        for i in range(page.locator(sel).count()):
+            page.locator(sel).nth(i).evaluate("(d) => { d.open = true; }")
+    page.wait_for_timeout(600)
+    return ctx, page
+
+
+def _shape(page):
+    got, parts = page.evaluate(NAMES), page.evaluate(PARTS)
+    assert got, "no focusable table box was found"
+    for n in got:
+        assert TAIL.search(n), n
+        assert n.count("(") == n.count(")") and len(n) <= 100, n
+        for part in TAIL.sub("", n).split(": "):
+            assert part in parts["all"] or part in parts["short"], (part, n)
+    return got
+
+
+def test_earnings_table_boxes_are_named_by_whole_headings(chrome, server, stub):
+    ctx, page = _names(chrome, server, stub, "earnings", ["#ern-history details.fv-data", "section:has(#gr-h) details.fv-data"])
+    try:
+        got = _shape(page)
+        assert "Earlier reports: View data, table" in got, got
+        assert not [n for n in got if n.startswith("What the price did after")], got
+        grew = [n for n in got if n.startswith("The business behind the reports: ")]
+        assert [n for n in grew] == ["The business behind the reports: Quarters, table", "The business behind the reports: Fiscal years, table",
+                                     "The business behind the reports: What analysts expect, table"], got
+        assert not page.errors
+    finally:
+        ctx.close()
+
+
+def test_financials_segment_boxes_are_told_apart_by_their_own_headings(chrome, server, stub):
+    ctx, page = _names(chrome, server, stub, "financials", ["#fin-statements details.fv-data", "#fin-segments details.fv-data"])
+    try:
+        got = _shape(page)
+        seg = page.evaluate("""() => [...document.querySelectorAll('#fin-segments details .tscroll[data-scroll-stop]')].map((b) => ({
+          name: b.getAttribute('aria-label'),
+          head: [...b.parentElement.querySelectorAll('h3')].filter((h) => h.compareDocumentPosition(b) & 4).pop().textContent.trim() }))""")
+        assert len(seg) == 4, seg
+        assert len({s["name"] for s in seg}) == 4, seg
+        for s in seg:
+            assert not re.search(r"\d+ of \d+$", s["name"]), s
+            assert s["head"] in s["name"], s
+            assert s["name"].startswith("Segments and geography: "), s
+        assert [n for n in got if n.startswith("Financials") or "View data" in n], got
+        assert not page.errors
+    finally:
+        ctx.close()
