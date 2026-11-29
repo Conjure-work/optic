@@ -133,10 +133,12 @@ def owner_ids(users: Optional[List[Dict[str, Any]]] = None) -> set:
     return {u["id"] for u in users if (u["email"] or "").lower() in owners}
 
 
-def _question_tally(now: datetime, owners: Optional[set] = None, since_all: Optional[str] = None) -> Dict[str, Any]:
+def _question_tally(now: datetime, owners: Optional[set] = None, since_all: Optional[str] = None,
+                    weeks: Optional[List[str]] = None) -> Dict[str, Any]:
     """Every `milo_questions` row counted once: by kind and in total, for today (UTC), the last 7 days, the last 30 days
     and all rows at or after `since_all` (all rows when None). The owner's rows are left out and counted apart. The
-    one place a question is counted, so the Metrics page's table and the usage headline cannot disagree."""
+    one place a question is counted, so the Metrics page's table and the usage headline cannot disagree. `weeks` (ISO
+    dates of Mondays) adds a per-week count, `by_week`, for the Owner report."""
     if owners is None:
         owners = owner_ids()
     rows = db.rows("SELECT at, user_id, kind FROM milo_questions")
@@ -150,11 +152,14 @@ def _question_tally(now: datetime, owners: Optional[set] = None, since_all: Opti
     by_kind: Dict[str, Dict[str, Any]] = {}
     total = blank("all", "All questions")
     owner_questions, guests_7d, askers_7d = 0, 0, set()
+    by_week = {w: 0 for w in (weeks or [])}
     for r in rows:
         at = _ts(r["at"])
         if r["user_id"] in owners:
             owner_questions += 1
             continue
+        if at and _monday(at.date()).isoformat() in by_week:
+            by_week[_monday(at.date()).isoformat()] += 1
         k = by_kind.setdefault(r["kind"], blank(r["kind"], KINDS.get(r["kind"], r["kind"])))
         for tgt in (k, total):
             if since is None or (at and at >= since):
@@ -169,7 +174,7 @@ def _question_tally(now: datetime, owners: Optional[set] = None, since_all: Opti
                 guests_7d += 1
     ordered = sorted(by_kind.values(), key=lambda k: list(KINDS).index(k["kind"]) if k["kind"] in KINDS else 99)
     return {"by_kind": ordered, "total": total, "owner_questions": owner_questions, "guests_7d": guests_7d,
-            "askers_7d": askers_7d}
+            "askers_7d": askers_7d, "by_week": by_week}
 
 
 def question_totals(now: Optional[datetime] = None, since_all: Optional[str] = None) -> Dict[str, int]:
@@ -179,6 +184,13 @@ def question_totals(now: Optional[datetime] = None, since_all: Optional[str] = N
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     t = _question_tally(now, None, since_all)["total"]
     return {k: t[k] for k in ("today", "last_7_days", "last_30_days", "all")}
+
+
+def question_weeks(weeks: List[str], now: Optional[datetime] = None) -> Dict[str, int]:
+    """Questions to Milo per week (Monday to Sunday, UTC; `weeks` are the Mondays as ISO dates), the owner's left
+    out. Counted by `_question_tally`, so the Owner report's weekly row cannot disagree with the Metrics page."""
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    return _question_tally(now, None, None, weeks)["by_week"]
 
 
 def overview(now: Optional[datetime] = None) -> Dict[str, Any]:

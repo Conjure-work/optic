@@ -14,7 +14,7 @@ import pytest
 from starlette.requests import Request
 
 import app.main as main
-from app import db, metrics, usage
+from app import db, investor, metrics, usage
 from app.auth import admin, store
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -149,3 +149,45 @@ def test_each_of_the_six_routes_calls_the_one_write_path_once():
         assert len(re.findall(r'_count_question\(request, "{}"[,)]'.format(kind), src)) == 1, kind
     assert "_usage_milo" not in src
     assert '_count_question(request, "chat", payload)' in src and '_count_question(request, "research", payload)' in src
+
+
+def test_the_owner_report_agrees_with_the_headline_and_the_table(monkeypatch):
+    """Final audit run 2026-11-28: Metrics 174, Owner report 172, the gap equal to the Earnings briefs row. The report
+    read `usage_event`; a brief asked before every kind wrote an event has a `milo_questions` row and no event."""
+    reader, owner = make_user("reader@example.com"), make_user(OWNER)
+    for kind in KINDS:
+        count(monkeypatch, reader, kind, visitor=V)
+    count(monkeypatch, owner, "chat")                      # the owner's own: left out of all three
+    count(monkeypatch, None, "scan")                       # a guest with no visitor id: a row, no event
+    now = datetime.now(timezone.utc)
+    raw_question(at(now, days=3), reader["id"], "earnings_brief")     # a brief with no usage event: the live shape
+    raw_question(at(now, days=40), reader["id"], "chat")              # outside 30 days, inside 12 weeks
+    rep = investor.owner_report(now)
+    month = rep["last_30_days"]["signals"]["milo_question"]
+    assert (usage.signals(now)["windows"]["month"]["milo_question"]["events"]
+            == metrics.overview(now)["questions"]["total"]["last_30_days"] == month["events"] == 8)
+    assert sum(w["signals"]["milo_question"]["events"] for w in rep["weeks"]) == 9
+    assert event_count() == 7                              # 7 events, 8 questions: the report no longer reads the ledger
+    assert month["readers"] == 1
+
+
+def test_the_owner_report_prints_the_one_definition():
+    now = datetime.now(timezone.utc)
+    rep = investor.owner_report(now)
+    assert rep["question_definition"] is metrics.QUESTION_DEFINITION
+    assert rep["readers_all_kinds_from"] == usage.READERS_ALL_KINDS_FROM
+    page = (ROOT / "static/v2/js/pages/reports.js").read_text()
+    block = page[page.index("/* ---------------- the owner report"):page.index("/* ---------------- end of the owner report")]
+    for needle in ("data-v2-or-q-definition", "d.question_definition", "data-v2-or-q-same", "data-v2-or-ledger-note"):
+        assert needle in block, needle
+    assert "the three events recorded since round one" not in block
+    assert "recorded since round one" not in rep["what_is_counted"]
+
+
+def test_a_week_boundary_puts_a_question_in_one_week_only():
+    monday = datetime(2026, 11, 23, tzinfo=timezone.utc)
+    raw_question("2026-11-22T23:59:59Z", None)             # Sunday, last second
+    raw_question("2026-11-23T00:00:00Z", None)             # Monday, first second
+    weeks = ["2026-11-16", "2026-11-23"]
+    got = metrics.question_weeks(weeks, monday + timedelta(days=2))
+    assert got == {"2026-11-16": 1, "2026-11-23": 1}

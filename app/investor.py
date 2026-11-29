@@ -88,7 +88,9 @@ def _owner_refs() -> List[str]:
 
 def owner_report(now: Optional[datetime] = None, weeks: int = 12, group: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """Counts only: per week (Monday to Sunday, UTC) and over the last 30 days. The owner's own signed-in rows are
-    left out, as the signals table on the Metrics page leaves them out.
+    left out, as the signals table on the Metrics page leaves them out. The Milo question counts (30 days and each
+    week) come from `milo_questions` through the Metrics page's function; readers, levels and screens come from the
+    usage ledger, where alone they exist.
 
     `group` is the filter the organization round will use ({kind, id}, the names saved layouts carry). Today only
     "everyone" is read: any other group is accepted, named in the answer as not applied, and the counts are
@@ -148,6 +150,13 @@ def owner_report(now: Optional[datetime] = None, weeks: int = 12, group: Optiona
     came_back_30, eligible_30 = usage_mod.returned_within_week(
         [v for v in visits if v["occurred_at"] >= since_30], now)
 
+    # Final audit run 2026-11-28: Metrics 174, Owner report 172, the gap equal to the Earnings briefs row. The report
+    # counted `usage_event` rows; a question asked before every kind wrote an event (usage.READERS_ALL_KINDS_FROM), by
+    # a guest with no visitor id, or with capture off has a `milo_questions` row and no event. One row title, one number.
+    from . import metrics
+    q30 = metrics.question_totals(now)["last_30_days"]
+    qweeks = metrics.question_weeks(week_ids, now)
+
     def _shape(t: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "signals": {e: {"events": int(t["events"][e]), "readers": len(t["readers"][e])} for e in EVENTS},
@@ -156,18 +165,28 @@ def owner_report(now: Optional[datetime] = None, weeks: int = 12, group: Optiona
                         for (s, e), n in sorted(t["screens"].items(), key=lambda x: (-x[1], x[0]))][:12],
         }
 
+    shaped_weeks = [dict(_shape(per_week[w]), week=w, came_back={"readers": back[w][0], "had_a_full_week": back[w][1]})
+                    for w in week_ids]
+    for w in shaped_weeks:
+        w["signals"]["milo_question"]["events"] = qweeks[w["week"]]
+    shaped_30 = dict(_shape(last30), came_back={"readers": came_back_30, "had_a_full_week": eligible_30},
+                     symbols=[{"symbol": s, "opens": int(n)} for s, n in last30["symbols"].most_common(10)])
+    shaped_30["signals"]["milo_question"]["events"] = q30
+
     return {
         "available": True,
         "group": {"asked": {"kind": kind, "id": asked.get("id") or None}, "applied": applied,
                   "note": None if kind == "everyone" else "Reading one group is not built yet; these counts are everyone's."},
-        "weeks": [dict(_shape(per_week[w]), week=w, came_back={"readers": back[w][0], "had_a_full_week": back[w][1]})
-                  for w in week_ids],
-        "last_30_days": dict(_shape(last30), came_back={"readers": came_back_30, "had_a_full_week": eligible_30},
-                             symbols=[{"symbol": s, "opens": int(n)} for s, n in last30["symbols"].most_common(10)]),
+        "weeks": shaped_weeks,
+        "last_30_days": shaped_30,
         "owners_left_out": len(owners),
-        "what_is_counted": ("Three events only, recorded since round one: a stock opened from Home, a question to Milo, "
-                            "and a reader's first visit of a day. 'Screens' are where those events happened. Counts, "
-                            "never percentages: on a handful of readers a percentage reads as more than it is."),
+        "what_is_counted": ("Three signals: a stock opened from Home, a question to Milo, and a reader's first visit of a "
+                            "day. Questions to Milo are counted as the Metrics page counts them, from the same records by "
+                            "the same function. The reader counts, the levels and the screens are read from the usage "
+                            "events those actions recorded. Counts, never percentages: on a handful of readers a "
+                            "percentage reads as more than it is."),
+        "question_definition": metrics.QUESTION_DEFINITION,
+        "readers_all_kinds_from": usage_mod.READERS_ALL_KINDS_FROM,
         "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 
