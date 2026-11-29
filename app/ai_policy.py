@@ -1688,16 +1688,19 @@ def _list_items(text: str) -> List[str]:
 
 
 def _sentence_spans(text: str) -> List[Tuple[str, str]]:
-    """[(gap before, sentence)], the gap being the whitespace the splitter cut at."""
-    out, pos = [], 0
+    """[(gap before, sentence)], the gap being the whitespace the splitter cut at (empty before the first). A
+    paragraph is rebuilt from the kept spans with `"".join((gap if i else "") + s ...)`; the gap used to be reported
+    empty, so a removed sentence glued its neighbours ("One is here.Three is here.", final audit 2026-11-28)."""
+    out, pos, gap = [], 0, ""
     for m in _SENT_SPLIT.finditer(text):
         piece = text[pos:m.start()]
         if piece.strip():
-            out.append((text[pos:pos + len(piece) - len(piece.lstrip())], piece.strip()))
+            out.append((gap, piece.strip()))
+            gap = m.group(0)
         pos = m.end()
     tail = text[pos:]
     if tail.strip():
-        out.append((tail[:len(tail) - len(tail.lstrip())], tail.strip()))
+        out.append((gap, tail.strip()))
     return out
 
 
@@ -2125,6 +2128,140 @@ def claim_reason(statement: str, before: str = "", table: Optional[Dict[str, Any
         if why:
             return why
         seen = seen + " " + sent
+    return None
+
+
+# ------------------------------------------------------------------------------------------ check talk (final audit)
+# Final audit run 2026-11-28, MSFT Financials, "How has Microsoft's operating margin moved over the last four
+# quarters?": the live answer carried the sentence `The numbers don't match "rose steadily".` The model wrote it in its
+# first draft, narrating its own check and quoting a wording it had decided against. Nothing was removed (`note` was
+# empty) and no rewrite ran, so no existing test looked at it. Two holes are closed: a draft that narrates its check
+# (`check_talk`), and a rewrite that echoes a removed statement, a reason or the instruction (`rewrite_echo`).
+_TALK_QUOTE = re.compile(r"[\"“]([^\"“”\n]{2,60})[\"”]")          # double quotes only: an apostrophe is not a quote
+_TALK_FAMILY = {
+    "up": r"rise|rises|rising|rose|risen|increase|increases|increased|increasing|grow|grows|growing|grew|grown|"
+          r"climb|climbs|climbed|climbing|improve|improves|improved|improving|widen|widens|widened|expand|expands|"
+          r"expanded|upward|higher",
+    "down": r"fall|falls|falling|fell|fallen|decline|declines|declined|declining|decrease|decreases|decreased|drop|"
+            r"drops|dropped|shrink|shrinks|shrank|shrunk|slide|slid|narrow|narrows|narrowed|contract|contracted|"
+            r"downward|lower",
+    "every": r"steadily|steady|consistently|consistent|each\s+quarter|every\s+quarter|quarter\s+after\s+quarter|"
+             r"straight|in\s+a\s+row",
+    "rank": r"lowest|highest|largest|smallest|biggest|best|worst|record",
+}
+_TALK_MISMATCH = re.compile(
+    r"\b(?:do(?:es)?n['’]t|do(?:es)?\s+not|did\s+not|didn['’]t|cannot|can['’]t|would\s+not|wouldn['’]t)\s+"
+    r"(?:quite\s+|really\s+)?(?:match|support|fit|bear\s+out|agree\s+with|square\s+with|justify|back\s+up)\b|"
+    r"\b(?:is|was|would\s+be)\s+(?:not\s+(?:quite\s+)?(?:accurate|right|correct)|inaccurate|wrong|incorrect|"
+    r"too\s+strong|misleading)\b|\bnot\s+[\"“]", _I)
+_TALK_ATTRIBUTED = re.compile(r"\b(?:said|says|say|told|calls?|called|describe[sd]?|according|management|company|"
+                              r"ceo|cfo|analysts?|guidance|headline|article|reports?|reported|filing|release|"
+                              r"transcript|you)\b", _I)
+_TALK_FAMILY_RE = {k: re.compile(r"\b(?:" + v + r")\b", _I) for k, v in _TALK_FAMILY.items()}
+_LIST_MARK = re.compile(r"^\s*(?:[-*+•]|\d{1,2}[.)])\s+")
+
+
+def _talk_norm(s: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[*_`]", "", str(s or ""))).strip().lower()
+
+
+def _talk_families(s: str) -> set:
+    return {k for k, rx in _TALK_FAMILY_RE.items() if rx.search(s or "")}
+
+
+def _is_check_talk(sent: str, question: str = "") -> bool:
+    """A sentence in which Milo reports on its own check of a wording: it says a quoted wording does not match, and
+    nothing in it, or in the reader's question, owns the quoted wording."""
+    s = sent.strip()
+    if s.endswith("?") or not _TALK_MISMATCH.search(s) or _TALK_ATTRIBUTED.search(s):
+        return False
+    qnorm, qfam = _talk_norm(question), _talk_families(question)
+    for m in _TALK_QUOTE.finditer(s):
+        q = m.group(1)
+        fam = _talk_families(q)
+        if re.search(r"\d", q) or not fam or _talk_norm(q) in qnorm or fam & qfam:
+            continue
+        return True
+    return False
+
+
+def check_talk(text: str, question: str = "") -> Tuple[str, int, List[str]]:
+    """(text without the sentences that narrate Milo's own check, how many went, those sentences). Tables, headings,
+    tags, fences and follow-ups are never read; a list item goes only when it is one such sentence. Text with
+    nothing to remove comes back as the same object."""
+    lead, units, trail = _units(text)
+    said: List[str] = []
+    drop = set()
+    for idx, u in enumerate(units):
+        if u["kind"] == "paragraph":
+            spans = _sentence_spans(u["text"])
+            keep = []
+            for gap, sent in spans:
+                if _is_check_talk(sent, question):
+                    said.append(sent)
+                else:
+                    keep.append((gap, sent))
+            if len(keep) != len(spans):
+                u["text"] = "".join((gap if i else "") + s for i, (gap, s) in enumerate(keep))
+                if not u["text"].strip():
+                    drop.add(idx)
+        elif u["kind"] == "list":
+            items = _list_items(u["text"])
+            keep = []
+            for it in items:
+                body = _LIST_MARK.sub("", it, count=1).strip()
+                one = _sentence_spans(body)
+                if len(one) == 1 and _is_check_talk(one[0][1], question):
+                    said.append(one[0][1])
+                else:
+                    keep.append(it)
+            if len(keep) != len(items):
+                u["text"] = "\n".join(keep)
+                if not u["text"].strip():
+                    drop.add(idx)
+    if not said:
+        return text, 0, []
+    units, first = _without(units, drop)
+    out = _assemble("" if first else lead, units, trail if units else "", collapse=True) if units else ""
+    return out, len(said), said
+
+
+def talk_note(n: int) -> str:
+    if n == 1:
+        return "Milo left out a sentence about its own checking that was not part of the answer."
+    return "Milo left out {} sentences about its own checking that were not part of the answer.".format(n)
+
+
+_REWRITE_TALK = re.compile(
+    r"\b(?:statements?\s+(?:that\s+(?:was|were)\s+)?(?:removed|taken\s+out)|(?:removed|taken\s+out)\s+(?:from|of)\s+"
+    r"(?:my|the|this)\s+(?:answer|draft|response)|(?:this|the|your)\s+instruction|as\s+instructed|"
+    r"my\s+(?:earlier|previous|first|original)\s+(?:answer|draft|response|version)|"
+    r"(?:rewritten|revised|corrected)\s+(?:answer|version|response)|here\s+is\s+the\s+rewrite)\b", _I)
+
+
+def rewrite_echo(rewritten: str, removed_items: List[Dict[str, str]], question: str = "") -> Optional[str]:
+    """Why a rewrite is unusable although it passed grounding and integrity, or None: it talks about the check, the
+    instruction, a removed statement's reason or a removed statement's own wording."""
+    if check_talk(rewritten, question)[1] > 0:
+        return "it talked about the check"
+    if _REWRITE_TALK.search(rewritten):
+        return "it mentioned the instruction"
+    body = _talk_norm(rewritten)
+    for it in removed_items:
+        words = _talk_norm(it.get("why") or "").split()
+        for i in range(len(words) - 5):
+            run = words[i:i + 6]
+            # a reason lists the column's figures in order and a clean rewrite may list the same figures, so a run
+            # of figures alone is not an echo: two of its words must be words
+            if sum(1 for w in run if not re.search(r"\d", w)) >= 2 and " ".join(run) in body:
+                return "it repeated a check's reason"
+    qnorm = _talk_norm(question)
+    for it in removed_items:
+        gone = _talk_norm(it.get("text") or "")
+        for m in _TALK_QUOTE.finditer(rewritten):
+            q = _talk_norm(m.group(1))
+            if len(q.split()) >= 2 and (re.search(r"\d", q) or _talk_families(q)) and q in gone and q not in qnorm:
+                return "it quoted a removed statement"
     return None
 
 
