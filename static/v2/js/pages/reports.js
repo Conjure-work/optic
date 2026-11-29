@@ -212,13 +212,17 @@ function ownerReport() {
   const d = D.d || {}, m = d.last_30_days || {}, weeks = (d.weeks || []).slice().reverse(), g = d.group || {};
   const sig = (x, e) => ((x.signals || {})[e] || {});
   const lv = (x) => (x.levels || []).map((l) => `${LEVEL_NAMES[l.level] || l.level} ${count(l.events)}`).join(', ') || 'none';
-  return html`<p class="section-sub">Counted from Optic's own database: the three events recorded since round one, the screen each happened on and the reader's level at the time.${d.owners_left_out ? ' Your own signed-in activity is left out.' : ''}</p>
+  return html`<p class="section-sub">Counted from Optic's own database: the three signals, with the screen and the reader's level where the request carried them.${d.owners_left_out ? ' Your own signed-in activity is left out.' : ''}</p>
     <p class="asof" data-v2-or-group="${g.applied || 'everyone'}">Group: <b>everyone</b>.${g.note ? ` ${clean(g.note)}` : ''}</p>
     <section class="section" aria-labelledby="or-30"><h2 class="t-h2" id="or-30">The last 30 days</h2>
       <div class="tscroll" tabindex="0" aria-label="The three signals over the last 30 days"><table class="t mt-t" data-v2-or-signals><caption class="sr">The three signals over the last 30 days</caption>
         <thead><tr><th scope="col">Signal</th><th scope="col" class="n">Events</th><th scope="col" class="n">Readers</th></tr></thead>
         <tbody>${Object.keys(EVENT_NAMES).map((e) => html`<tr><th scope="row">${EVENT_NAMES[e]}</th><td class="n">${count(sig(m, e).events)}</td><td class="n">${count(sig(m, e).readers)}</td></tr>`)}
           <tr><th scope="row">Came back within a week of a first visit</th><td class="n">${count((m.came_back || {}).readers)}</td><td class="n">of ${count((m.came_back || {}).had_a_full_week)} a week old</td></tr></tbody></table></div>
+      ${d.question_definition ? html`<p class="asof" data-v2-or-q-definition>${d.question_definition}</p>` : ''}
+      <p class="asof" data-v2-or-q-same>The Milo question count here and in the weekly table is the Metrics page's count: the same records, counted by the same function.</p>
+      ${d.readers_all_kinds_from ? html`<p class="asof" data-v2-or-readers-note>Readers who asked counts chat and deep research before ${fullDate(d.readers_all_kinds_from)} and every kind from then.</p>` : ''}
+      <p class="asof" data-v2-or-ledger-note>The two tables below count recorded events, a different measure from the question count above. A Milo question is under a level or a screen only when its request carried one: chat and deep research do; earnings briefs, scan requests, investigation steps and portfolio briefings do not. So the Milo rows below can add up to fewer than the count above.</p>
       <h3 class="t-h3 mt-h3">Which level readers use</h3>
       <div class="tscroll" tabindex="0" aria-label="Events by level over the last 30 days"><table class="t mt-t" data-v2-or-levels><caption class="sr">Events by level over the last 30 days</caption>
         <thead><tr><th scope="col">Level</th><th scope="col" class="n">Events</th></tr></thead>

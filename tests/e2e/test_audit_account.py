@@ -174,6 +174,17 @@ def test_the_owner_page_reconciles_the_headline_with_the_table_and_defines_a_que
         defs = [_norm(x) for x in page.eval_on_selector_all("[data-v2-q-definition]", "els => els.map(e => e.textContent)")]
         assert len(defs) == 2 and defs[0] == defs[1] and defs[0].startswith("A question to Milo is one request"), defs
         assert "Readers who asked counts chat and deep research before" in page.inner_text("#main")
+        # the Owner report (slug `owner-report`, view `ownerreport`) prints the same count and the same definition
+        page.goto(server["base"] + "/#/owner-report", wait_until="domcontentloaded")
+        page.wait_for_selector("[data-v2-or-signals]", timeout=30000)
+        page.wait_for_selector("[data-v2-or-q-definition]", timeout=30000)
+        asked = row("[data-v2-or-signals] tbody tr:nth-child(2)")           # Asked Milo a question: events, readers
+        assert _norm(page.inner_text("[data-v2-or-signals] tbody tr:nth-child(2) th")) == "Asked Milo a question"
+        assert asked[0] == headline[2] == "5", (asked, headline)
+        assert _norm(page.inner_text("[data-v2-or-q-definition]")) == defs[0]
+        weekly = [int(_norm(x)) for x in page.eval_on_selector_all(
+            "[data-v2-or-weeks] tbody tr td:nth-child(3)", "els => els.map(e => e.textContent)")]   # newest week first
+        assert weekly[0] <= 5 and sum(weekly) == 5, weekly
         assert page.errors == [], page.errors
     finally:
         ctx.close()
