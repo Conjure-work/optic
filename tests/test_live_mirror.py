@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 import app.main as main
 from app import ai, catalysts, live_mirror
 from tests.support.jsc import run_e
+from tests.support.readers import sign_in_reader
 
 ROOT = Path(__file__).resolve().parent.parent
 # Taken before conftest's fixture swaps it out, which happens per test.
@@ -57,6 +58,15 @@ class _Live:
         if isinstance(answer, Exception):
             raise answer
         return json.dumps(answer).encode()
+
+
+def _operator(monkeypatch):
+    """A client holding the write token: since 2026-12-02 a plain load of the weekly update is a signed-in reader's or
+    the operator's (tests/test_signin_required.py), and what these tests are about is what the copy does next."""
+    monkeypatch.setattr(main, "WRITE_TOKEN", "test-write-token")
+    client = TestClient(main.app)
+    client.headers["x-optic-token"] = "test-write-token"
+    return client
 
 
 def _mirroring(monkeypatch, answers, mode="auto", key_ok=False):
@@ -240,7 +250,7 @@ def test_a_copy_with_a_working_key_keeps_its_own_library(monkeypatch):
     assert body == {"available": True, "own": 1} and live.urls == []
 
 
-def test_the_scan_button_does_not_scan_or_spend_while_mirroring(monkeypatch):
+def test_the_scan_button_does_not_scan_or_spend_while_mirroring(accounts, monkeypatch):
     _mirroring(monkeypatch, {})
     monkeypatch.setattr(main, "WRITE_TOKEN", "")
 
@@ -248,7 +258,7 @@ def test_the_scan_button_does_not_scan_or_spend_while_mirroring(monkeypatch):
         raise AssertionError("a scan ran")
 
     monkeypatch.setattr(main.catalysts_mod, "refresh", scan)
-    body = TestClient(main.app).post("/api/catalysts/refresh", json={}).json()
+    body = sign_in_reader(TestClient(main.app)).post("/api/catalysts/refresh", json={}).json()
     assert body["available"] is False and "live library" in body["reason"]
 
 
@@ -259,9 +269,9 @@ def test_the_weekly_route_answers_with_the_live_update(monkeypatch):
         raise AssertionError("this copy tried to write its own")
 
     monkeypatch.setattr(main.weekly_mod, "gather", gather)
-    body = TestClient(main.app).get("/api/weekly").json()
+    body = _operator(monkeypatch).get("/api/weekly").json()
     assert body["headline"] == "Live week" and body["mirror"]["from"] == live_mirror.LIVE_URL
-    assert live.urls == [live_mirror.LIVE_URL + "/api/weekly"]
+    assert live.urls == [live_mirror.LIVE_URL + "/api/weekly?cached=true"]
 
 
 def test_the_weekly_update_is_given_time_to_be_written(monkeypatch):
@@ -279,7 +289,7 @@ def test_unreachable_and_unable_to_write_says_both_and_does_not_try(monkeypatch)
         raise AssertionError("a write that could only be refused was attempted")
 
     monkeypatch.setattr(main.weekly_mod, "gather", gather)
-    body = TestClient(main.app).get("/api/weekly").json()
+    body = _operator(monkeypatch).get("/api/weekly").json()
     assert body["available"] is False
     assert body["mirror_failed"] == {"from": live_mirror.LIVE_URL}
     assert "could not be fetched" in body["reason"] and "cannot write one" in body["reason"]
@@ -293,14 +303,14 @@ def test_unreachable_with_a_working_key_writes_its_own(monkeypatch):
     monkeypatch.setattr(ai, "write_weekly_update",
                         lambda key, facts, force=False: {"available": False, "reason": "own"})
     monkeypatch.setattr(ai, "available", lambda: {"enabled": True})
-    body = TestClient(main.app).get("/api/weekly").json()
+    body = _operator(monkeypatch).get("/api/weekly").json()
     assert written == [1] and body["reason"] == "own"
 
 
 def test_force_is_never_passed_to_the_live_site(monkeypatch):
     """Otherwise any local reader could make the live site write, and pay, again."""
     live = _mirroring(monkeypatch, {"/api/weekly": WEEKLY})
-    client = TestClient(main.app)
+    client = _operator(monkeypatch)
     client.get("/api/weekly")
     client.get("/api/weekly", params={"force": "true"})
     assert len(live.urls) == 2, "force skips this copy's cache"
@@ -312,9 +322,9 @@ def test_a_mirroring_copy_refetches_on_force_without_the_token(monkeypatch):
     update makes none. A guard in front of the mirror would stop nothing but a
     reader of this copy fetching the live piece again."""
     live = _mirroring(monkeypatch, {"/api/weekly": WEEKLY})
-    monkeypatch.setattr(main, "WRITE_TOKEN", "test-write-token")
-    client = TestClient(main.app)
+    client = _operator(monkeypatch)
     client.get("/api/weekly")
+    client.headers.pop("x-optic-token")
     forced = client.get("/api/weekly", params={"force": "true"})
     assert forced.status_code == 200 and forced.json()["headline"] == "Live week"
     assert len(live.urls) == 2 and all("force" not in u for u in live.urls)

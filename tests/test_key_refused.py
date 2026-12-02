@@ -131,10 +131,11 @@ def test_an_answer_the_library_cannot_read_says_so(local, monkeypatch, tmp_path)
     assert "failed on this attempt" not in catalysts._UNREADABLE
 
 
-def test_the_weekly_panel_receives_it(local, refusing, monkeypatch):
+def test_the_weekly_panel_receives_it(accounts, local, refusing, monkeypatch):
     import app.main as main
     from fastapi.testclient import TestClient
+    from tests.support.readers import sign_in_reader
     monkeypatch.setattr(main.weekly_mod, "gather", lambda provider: {"spy": {}})
     monkeypatch.setattr(ai, "_WEEKLY_CACHE", {})
-    body = TestClient(main.app).get("/api/weekly").json()
+    body = sign_in_reader(TestClient(main.app)).get("/api/weekly").json()
     assert body["available"] is False and body["reason"].startswith(LOCAL_START)

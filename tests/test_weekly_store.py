@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 
 import app.main as main
 from app import ai, weekly_store
+from tests.support.readers import sign_in_reader
 
 WEEK = "2026-W40"
 # The two headlines production published for one week, either side of a deploy.
@@ -78,9 +79,11 @@ def model(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(accounts, monkeypatch):
+    """A signed-in reader's: since 2026-12-02 a plain load of the weekly update, which is what writes the week, wants a
+    signed-in account (tests/test_signin_required.py)."""
     monkeypatch.setattr(main.weekly_mod, "gather", lambda provider: {"spy": {}})
-    return TestClient(main.app)
+    return sign_in_reader(TestClient(main.app))
 
 
 def _restart():

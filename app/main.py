@@ -5277,7 +5277,9 @@ async def weekly_update(request: Request, force: bool = False, cached: bool = Fa
             return {"available": False, "week_key": key, "not_written": True,
                     "reason": "This week's update has not been written yet."}
         if live_mirror.active():
-            got = live_mirror.fetch("/api/weekly", fresh=force)
+            # `cached=true`: the live site now refuses a signed-out plain load (2026-12-02), and a copy
+            # reads what it has kept, which is all this ever asked of it.
+            got = live_mirror.fetch("/api/weekly", {"cached": "true"}, fresh=force)
             if got is not None:
                 return got
             # Unreachable, and this copy cannot write one either: say both,
@@ -8180,7 +8182,21 @@ def _signed_in_or_operator(request: Request) -> bool:
 
     A reader's session authorises a state change here, so it is paired with `csrf_guard` as the owner's is in
     `_write_guard`. The token branch needs no second lock: a header another site cannot send is its own proof."""
-    if _is_operator(request):
+    if WRITE_TOKEN:
+        operator = _is_operator(request)
+    else:
+        # `_write_guard` ends a local copy with no token in "the historical behaviour": it lets everyone through.
+        # That is right for a laptop's ledger and wrong here, where the question is who is signed in, so with no
+        # token only the owner's own session is the operator (the same session test the guard makes first).
+        operator = False
+        if auth_admin.configured():
+            try:
+                operator = bool(auth_deps.is_admin(request))
+                if operator:
+                    auth_deps.csrf_guard(request)
+            except (sqlite3.Error, OSError):
+                operator = False
+    if operator:
         return True
     auth_deps.require_user(request)
     auth_deps.csrf_guard(request)

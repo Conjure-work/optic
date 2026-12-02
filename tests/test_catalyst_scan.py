@@ -576,15 +576,16 @@ def test_the_loop_is_started_at_boot_held_and_cancelled_at_shutdown():
     assert '"catalyst_task"' in stop[:stop.index("\n\n\n")]
 
 
-def test_the_button_is_recorded_as_a_manual_scan(monkeypatch):
+def test_the_button_is_recorded_as_a_manual_scan(accounts, monkeypatch):
     from fastapi.testclient import TestClient
+    from tests.support.readers import sign_in_reader
     for name in ("RAILWAY_ENVIRONMENT", "RAILWAY_GIT_COMMIT_SHA", "RENDER", "FLY_APP_NAME"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(main, "WRITE_TOKEN", "")
     seen = {}
     monkeypatch.setattr(main.catalysts_mod, "refresh",
                         lambda **k: seen.update(k) or {"available": True})
-    r = TestClient(main.app).post("/api/catalysts/refresh", json={})
+    r = sign_in_reader(TestClient(main.app)).post("/api/catalysts/refresh", json={})
     assert r.status_code == 200
     assert seen == {"hours": 168, "trigger": "manual"}
 
