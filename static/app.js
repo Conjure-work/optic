@@ -1981,7 +1981,10 @@ async function postJSON(url, body) {
      * asked by a browser dialog to paste OPTIC_WRITE_TOKEN (launch audit,
      * 2026-10-16); a visitor gets a sentence instead. */
     if (!writeToken()) {
-      throw new Error('Only the owner of this site can change the saved record.');
+      let said = '';
+      try { said = ((await res.json()).detail || '').toString(); } catch (e) { /* not JSON */ }
+      /* The four scan and refresh buttons want a signed-in account (2026-12-02); say that, not "the owner". */
+      throw new Error(/^Sign in/.test(said) ? said : 'Only the owner of this site can change the saved record.');
     }
     const supplied = window.prompt(
       'This action changes the saved record, so it needs the write token.\n'
@@ -19198,7 +19201,10 @@ function renderWeekly(w) {
 async function loadWeekly() {
   if (STATE.weekly) return;
   try {
-    STATE.weekly = await getJSON('/api/weekly');
+    /* A plain load can start the week's write, which is a signed-in reader's (2026-12-02); a visitor reads what is
+     * kept, which never writes. */
+    const signed = !!(window.OpticAuth && window.OpticAuth.state().status === 'user');
+    STATE.weekly = await getJSON(signed ? '/api/weekly' : '/api/weekly?cached=true');
     mountPanel('weekly-host', renderWeekly(STATE.weekly));
   } catch (err) {
     console.warn('Weekly update unavailable:', err.message);
