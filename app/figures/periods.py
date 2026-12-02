@@ -343,10 +343,17 @@ def from_filing_list(rows: Sequence[Dict[str, Any]], cik: Optional[str] = None) 
 
 # ------------------------------------------------------------------------------------------------ one period
 def _match(items: Sequence[Dict[str, Any]], end: date) -> Optional[Dict[str, Any]]:
+    """The filed period a provider's date stands for: one that ends within ten days of it, or, when the provider's date
+    is a month end (as Yahoo's always are), one that ends in that same month. Costco's quarters end on the Sunday
+    nearest a 12-week mark, May 10, 2026 for its third, 21 days before the feed's "2026-05-31": ten days could not
+    reach it, the quarter then showed the feed's date, and Milo had no filing date to give for it. Quarters are 12
+    weeks or more apart, so one month holds at most one of them."""
     best = None
+    month_end = (end + timedelta(days=1)).day == 1
     for x in items:
-        gap = abs((_date(x["end"]) - end).days)
-        if gap <= MATCH_DAYS and (best is None or gap < best[0]):
+        xe = _date(x["end"])
+        gap = abs((xe - end).days)
+        if (gap <= MATCH_DAYS or (month_end and (xe.year, xe.month) == (end.year, end.month))) and (best is None or gap < best[0]):
             best = (gap, x)
     return best[1] if best else None
 

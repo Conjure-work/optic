@@ -877,7 +877,7 @@ answer from it; when it does not, call get_cash_flow before you write a word of 
 flow, capex or free cash flow figure from memory, from the page's other numbers or by adding quarters up.
 - get_cash_flow, and `cash_flow` in CONTEXT, give each fiscal quarter alone, as whole amounts in its `currency`. Name each period as \
 `period` gives it, write every amount with its currency sign and scale ("$28.1 billion"), and say in one \
-sentence how the quarters were checked (`basis.said`). Capital expenditure is cash out: give it as capital \
+sentence how the quarters were checked (`basis.said`). `period_end` is the last day of that period as the company's own SEC filing gives it, the date the Financials page shows under View data; write that date for a period, never a calendar month end or quarter end, and where it is null name the period without a date. Capital expenditure is cash out: give it as capital \
 spending from `capital_spending`, or with a minus sign. Where a field is null, say that figure is unavailable \
 for that quarter; never work it out from the other two or from memory.
 - `cash_flow.order` (and `order` in get_cash_flow) is Optic's own comparison of those quarters. Every word of rank \
@@ -3964,6 +3964,23 @@ def sources_read(kwargs: Optional[Dict[str, Any]], limit: int = 12) -> List[Dict
     return out
 
 
+def _period_date_check(amend: Optional[Dict[str, Any]], streamed: str, context_text: str,
+                       tool_texts: List[Tuple[Dict[str, Any], str]]) -> Optional[Dict[str, Any]]:
+    """A calendar month end written for a period the company's filing ends on another day is put right before the
+    answer is stored (customer retest 2026-11-30, F04): the amended text is what the client keeps in history, so a
+    reopened answer carries the date View data shows. Nothing is removed; the reader is told what changed."""
+    text = amend["text"] if amend else streamed
+    fixed, n = ai_policy.correct_period_dates(text, context_text, tool_texts)
+    if not n:
+        return amend
+    note = ai_policy.date_note(n)
+    log.warning("ai policy: pulse: put %s period end date(s) right from the cash flow block", n)
+    if amend:
+        return dict(amend, text=fixed, rules=sorted(set(amend["rules"]) | {"period_date"}),
+                    note=" ".join([amend["note"], note]))
+    return {"text": fixed, "removed": 0, "rules": ["period_date"], "note": note, "policy": ai_policy.POLICY_VERSION}
+
+
 def _round_two_checks(amend: Optional[Dict[str, Any]], streamed: str, gate: Any,
                       meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The end-of-answer checks added in round two (2026-11-24), merged into the one `amend` event.
@@ -4315,6 +4332,7 @@ async def stream_chat(
             else:
                 amend = {"text": final_text, "removed": removed, "rules": sorted(rules),
                          "note": note, "policy": ai_policy.POLICY_VERSION, "kind": kind}
+        amend = _period_date_check(amend, "".join(answer_parts), context_text, tool_texts)
         amend = _round_two_checks(amend, "".join(answer_parts), gate, meta)
         if amend:
             log.warning("ai policy: pulse: removed %s sentence(s) (%s)", amend["removed"], ", ".join(amend["rules"]))

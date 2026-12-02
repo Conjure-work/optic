@@ -7860,7 +7860,9 @@ async def _with_cash_flow(history: List[Dict[str, Any]], context: Optional[Dict[
         return context
     try:
         block = await asyncio.wait_for(
-            _run(milo_data.cash_flow, YF_PROVIDER.financials, PROVIDER.quote, ticker), timeout=CASH_FLOW_SECONDS)
+            _run(lambda: milo_data.cash_flow(YF_PROVIDER.financials, PROVIDER.quote, ticker,
+                                             calendar=milo_data.calendar_via(YF_PROVIDER))),
+            timeout=CASH_FLOW_SECONDS)
     except Exception as exc:                                    # noqa: BLE001 - the answer goes out without it
         logging.getLogger("uvicorn.error").warning("milo cash flow block skipped: %s", exc)
         return context
