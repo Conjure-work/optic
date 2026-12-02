@@ -31,8 +31,10 @@ from fastapi.testclient import TestClient
 import app.main as main
 from app import ai, weekly_store
 from app.auth import admin, config, store
+from tests.support.readers import sign_in_reader
 
 client = TestClient(main.app)
+reader = TestClient(main.app)
 
 TOKEN = "test-write-token"
 GOOD = "tungsten-carbide-9"
@@ -80,10 +82,16 @@ def deployment(accounts, monkeypatch, tmp_path):
 
 
 def _kept():
-    """This week's update, written by a guest's plain load as on the live site."""
-    got = client.get("/api/weekly")
+    """This week's update, written by a signed-in reader's plain load, as on the live site since 2026-12-02 (before
+    it a guest's did; a guest now reads what is kept with `cached=true`, tests/test_signin_required.py)."""
+    got = sign_in_reader(reader).get("/api/weekly")
     assert got.status_code == 200 and got.json()["headline"] == BEFORE
     assert len(_Model.calls) == 1
+
+
+def _kept_for_guests():
+    """What a signed-out visitor is shown: the kept update, which never writes."""
+    return client.get("/api/weekly", params={"cached": "true"}).json()
 
 
 def _writes():
@@ -94,7 +102,7 @@ def _writes():
 def _unchanged():
     """No model call past the week's first, and every reader still gets it."""
     assert len(_Model.calls) == 1, "a refused force reached the model"
-    assert client.get("/api/weekly").json()["headline"] == BEFORE
+    assert _kept_for_guests()["headline"] == BEFORE
     assert _writes() == 1, "a refused force replaced the kept piece"
 
 
@@ -117,14 +125,15 @@ def _force(**headers):
 
 
 @pytest.mark.parametrize("params", [{}, {"force": "false"}], ids=["plain", "force-false"])
-def test_a_guest_reads_the_week_as_before(params):
+def test_a_signed_in_reader_reads_the_week_as_before(accounts, params):
     """The week's first load included, because that load is what writes it: a
     gate on writing rather than on `force` would leave the site with no
     update at all."""
-    first = client.get("/api/weekly", params=params)
+    first = sign_in_reader(reader).get("/api/weekly", params=params)
     assert first.status_code == 200
     assert first.json()["available"] is True and first.json()["headline"] == BEFORE
-    assert client.get("/api/weekly", params=params).json()["headline"] == BEFORE
+    assert reader.get("/api/weekly", params=params).json()["headline"] == BEFORE
+    assert _kept_for_guests()["headline"] == BEFORE
     assert len(_Model.calls) == 1
 
 
@@ -168,9 +177,9 @@ def test_a_link_cannot_make_the_owner_force_a_rewrite(monkeypatch):
 
 def test_a_deployment_with_no_token_refuses_force(monkeypatch):
     """The forgotten-configuration case fails closed, as the writes do."""
+    _kept()          # first: a hosted copy marks the session cookie Secure and this client speaks plain http
     monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
     monkeypatch.setattr(main, "WRITE_TOKEN", "")
-    _kept()
     refused = _force()
     assert refused.status_code == 503
     assert "OPTIC_WRITE_TOKEN" in refused.json()["detail"]
@@ -204,7 +213,7 @@ def test_the_write_token_forces_a_rewrite_for_every_reader():
     _kept()
     forced = _force(**{"X-Optic-Token": TOKEN})
     assert forced.status_code == 200 and forced.json()["headline"] == AFTER
-    assert client.get("/api/weekly").json()["headline"] == AFTER
+    assert _kept_for_guests()["headline"] == AFTER
     assert len(_Model.calls) == 2 and _writes() == 2
 
 

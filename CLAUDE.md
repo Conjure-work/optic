@@ -417,7 +417,9 @@ commit SHA to match. `DEPLOY.md` has the detail.
 
 `OPTIC_WRITE_TOKEN` must be set in Railway Variables or manual scans, alert-clearing
 and `/api/weekly?force=true` return 503. Scheduled scans are unaffected, and so is
-the weekly update's once-a-week write, which is a reader's plain load.
+the weekly update's once-a-week write, which is a signed-in reader's plain load.
+Since 2026-12-02 the scan, the marks, the catalyst scan and that plain load refuse a
+signed-out visitor (401); the token is how a script calls them with no session.
 
 `ADMIN_EMAILS` is what makes an account the owner. The address has to be
 confirmed before it counts, and with no SMTP configured the confirmation link is

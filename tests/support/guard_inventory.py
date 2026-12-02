@@ -35,6 +35,7 @@ GUARDS: Dict[Tuple[str, str], str] = {
     ("app.main", "_owner_session_guard"): "the owner's verified session (401 without a session, 403 for anyone else)",
     ("app.investor_routes", "_owner_only"): "the owner's verified session (401 without a session, 403 for anyone else)",
     ("app.main", "_write_guard"): "the owner's session or the deployment's write token",
+    ("app.main", "_signed_in_or_operator"): "a signed-in session, the owner's, or the write token (401 without)",
     ("app.billing", "verify_signature"): "Stripe's signature over the body (400 without)",
 }
 # A guard called as a method of an object the route looks up, which identity cannot follow: the brokerage webhook
@@ -113,6 +114,60 @@ PUBLIC: Dict[str, List[str]] = {
         "GET /api/watches/catalogue", "GET /api/watchlist", "GET /api/watchlist/earnings", "GET /api/weekly-bars/{ticker}",
     ],
 }
+
+
+# The open addresses that change state or start work, each named with what limits it (2026-12-02, after the audit's
+# four open addresses were closed). A route that is public, changes state (POST, PUT, PATCH, DELETE) or is a GET that
+# starts work, and is not named here fails tests/test_guard_inventory.py: an open state-changing address now needs an
+# exemption written down, with its reason, in the same change that adds it. The four the audit found
+# (POST /api/tracker/scan, POST /api/tracker/mark, POST /api/catalysts/refresh, GET /api/weekly) are not here: they
+# call `_signed_in_or_operator` and are guarded.
+STATE_CHANGING_EXEMPT: Dict[str, List[str]] = {
+    ("Signing in, signing up and recovering an account: they must work without a session; rate-limited per address and per client"): [
+        "POST /api/auth/apple/callback", "POST /api/auth/forgot-password", "POST /api/auth/login", "POST /api/auth/logout",
+        "POST /api/auth/passkeys/login/options", "POST /api/auth/passkeys/login/verify", "POST /api/auth/register",
+        "POST /api/auth/reset-password", "POST /api/auth/verify-email",
+    ],
+    ("Model calls open to guests by design: the per-address hourly burst cap and the daily allowance per visitor or account (`_spend_guard`)"): [
+        "POST /api/chat", "POST /api/research", "POST /api/screener/ask", "POST /api/screener/read",
+        "POST /api/earnings/{ticker}/brief", "POST /api/briefing", "POST /api/investigate/{ticker}",
+    ],
+    ("The page's own events and a reader's problem reports: counted per visitor, CSRF-checked when a session rides along, the report rate-limited"): [
+        "POST /api/usage", "POST /api/feedback",
+    ],
+    ("The sandbox broker's pages: answer 404 unless the sandbox provider is on, the form carrying the portal session as its capability"): [
+        "POST /api/brokerage/sandbox/abandon", "POST /api/brokerage/sandbox/authorize",
+    ],
+    ("Computations on what the reader sends, stored nowhere: the answer is computed and discarded"): [
+        "POST /api/digest", "POST /api/options/{ticker}/analyze", "POST /api/paper/mark", "POST /api/portfolio-risk/positions",
+        "POST /api/retirement", "POST /api/signals/followup", "POST /api/valuation-models/replay",
+        "POST /api/valuation/{ticker}/run", "POST /api/valuation/{ticker}/sotp", "POST /api/watches/check",
+    ],
+    ("Addresses that can start work for a signed-out visitor, left open and reported to the owner 2026-12-02: a kept answer is served "
+     "to everyone and a model read or rebuild is shared by key (per release, per symbol-hour, per day), and the universe ranking "
+     "(about three thousand downloads) is built on a visitor's first need for it, one at a time with a retry wait (`_ensure_ranking`: "
+     "GET /api/scanners, GET /api/scanners/{scan_id}, GET /api/priority, GET /api/evaluate, POST /api/screener); GET /api/brief "
+     "also takes force=true from anyone, which rebuilds today's brief; none has a sign-in guard yet"): [
+        "GET /api/brief", "GET /api/catalyst-mode", "GET /api/sectors/{symbol}/read", "GET /api/evaluate",
+        "GET /api/scanners", "GET /api/scanners/{scan_id}", "GET /api/priority", "POST /api/screener",
+    ],
+}
+STATE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+
+
+def state_changing_exempt_index() -> Dict[str, str]:
+    idx: Dict[str, str] = {}
+    for reason, lines in STATE_CHANGING_EXEMPT.items():
+        for line in lines:
+            if line in idx:
+                raise ValueError("{} is listed twice in STATE_CHANGING_EXEMPT".format(line))
+            idx[line] = reason
+    return idx
+
+
+def open_state_changing(inv: Dict[str, Any]) -> List[str]:
+    """Public (unguarded) routes that change state: every POST, PUT, PATCH or DELETE no guard protects."""
+    return [r["line"] for r in inv["rows"] if r["class"] == "public" and r["line"].split(" ", 1)[0] in STATE_METHODS]
 
 
 def _routes(app) -> Iterable[Any]:

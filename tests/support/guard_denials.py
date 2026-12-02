@@ -3,7 +3,8 @@
 tests/support/guard_inventory.py finds the guards by reading the code; it sends no request. This sends one: for each
 guarded route and method in the inventory, a request that the guard must refuse, and the code it must refuse with.
 
-- signed out: `require_user`, `require_verified`, both owner guards and `_write_guard` answer 401 (the owner guards
+- signed out: `_signed_in_or_operator` (the four addresses that start work, 2026-12-02) answers 401 and, being a sign-in
+  guard, is not asked as a reader (a reader may use them, under the cooldowns); `require_user`, `require_verified`, both owner guards and `_write_guard` answer 401 (the owner guards
   only on a deployment that names an owner, ADMIN_EMAILS; `_write_guard` only on one that has a write token);
   `verify_signature` unsigned answers 400; `provider.verify_webhook` unsigned answers 401;
 - a signed-in reader who is not the owner: both owner guards answer 403; `_write_guard` answers 401 (it falls
@@ -37,6 +38,7 @@ EXPECT: Dict[str, Tuple[int, Optional[int]]] = {
     "_owner_session_guard": (401, 403),
     "_owner_only": (401, 403),
     "_write_guard": (401, 401),
+    "_signed_in_or_operator": (401, None),
     "verify_signature": (400, None),
     "provider.verify_webhook": (401, None),
 }
@@ -63,10 +65,6 @@ OVERRIDES: Dict[str, Dict[str, Any]] = {
 # "METHOD path" -> what the guard decides there. A new route that uses a guard this way must be added here on purpose.
 PREDICATE: Dict[str, str] = {
     "POST /api/alerts/seen": "anyone may call it; without the write guard it answers 200 and marks nothing (tested directly)",
-    "POST /api/catalysts/refresh": "open to everyone with a cooldown; the guard (via _is_operator) lifts the cooldown and the window",
-    "POST /api/tracker/mark": "open to everyone with a cooldown; the guard (via _is_operator) lifts the cooldown",
-    "POST /api/tracker/scan": "open to everyone with a cooldown; the guard (via _is_operator) lifts the cooldown and allows a caller's own list",
-    "GET /api/weekly": "reading is open to everyone; the guard (via _is_operator) decides whether force=true may rewrite the update",
 }
 
 
@@ -92,6 +90,11 @@ def probes(app) -> List[Probe]:
         if not known:
             raise KeyError("{} is guarded by {} and the denial sweep has no expectation for it".format(row["line"], guards))
         guard = known[0]
+        # the sign-in guard decides first: the four addresses that start work call it for the plain request and
+        # `_write_guard` only for the operator's extras (a list, a window, `force`), which a probe does not send
+        if "_signed_in_or_operator" in known:
+            guard = "_signed_in_or_operator"
+            known = [guard]
         # the strictest guard decides the signed-in answer: an owner guard before a plain session guard
         for g in known:
             if EXPECT[g][1] is not None:

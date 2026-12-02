@@ -24,6 +24,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.support.readers import sign_in_reader
+
 import app.main as main
 from app import ai, catalyst_rules as rules, catalysts, feeds, live_mirror
 from tests.support.jsc import run_e
@@ -276,8 +278,8 @@ def test_the_method_note_describes_the_reader_in_use(monkeypatch):
     assert catalysts.search()["method"] == catalysts.METHOD_MODEL
 
 
-def test_a_reader_scans_fifteen_minutes_apart_under_the_rules_and_an_hour_under_the_model(monkeypatch):
-    client = TestClient(main.app)
+def test_a_reader_scans_fifteen_minutes_apart_under_the_rules_and_an_hour_under_the_model(accounts, monkeypatch):
+    client = sign_in_reader(TestClient(main.app))
     monkeypatch.setattr(main, "WRITE_TOKEN", "test-write-token")
     monkeypatch.setattr(main.live_mirror, "active", lambda: False)
     monkeypatch.setattr(main.catalysts_mod, "refresh",

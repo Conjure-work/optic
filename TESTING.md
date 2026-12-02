@@ -57,6 +57,7 @@ Generated from the app's route table by `tests/support/guard_inventory.py`; `tes
 | `app.main._owner_session_guard` | the owner's verified session (401 without a session, 403 for anyone else) |
 | `app.investor_routes._owner_only` | the owner's verified session (401 without a session, 403 for anyone else) |
 | `app.main._write_guard` | the owner's session or the deployment's write token |
+| `app.main._signed_in_or_operator` | a signed-in session, the owner's, or the write token (401 without) |
 | `app.billing.verify_signature` | Stripe's signature over the body (400 without) |
 | `provider.verify_webhook` | the brokerage provider's signature over the delivery (401 without) |
 
@@ -119,7 +120,7 @@ Generated from the app's route table by `tests/support/guard_inventory.py`; `tes
 | `GET /api/brokerage/workspace/performance` | `require_user` | `_reader` | no |
 | `GET /api/brokerage/workspace/scenarios` | `require_user` | `_reader` | no |
 | `GET /api/brokerage/workspace/scorecard` | `require_user` | `_reader` | no |
-| `POST /api/catalysts/refresh` | `_write_guard` | `_is_operator` | no |
+| `POST /api/catalysts/refresh` | `_signed_in_or_operator` | the endpoint | no |
 | `GET /api/chart/intervals` | `require_user` | the endpoint | no |
 | `PUT /api/chart/intervals` | `require_user` | the endpoint | yes |
 | `GET /api/chart/layouts` | `require_user` | the endpoint | no |
@@ -150,8 +151,8 @@ Generated from the app's route table by `tests/support/guard_inventory.py`; `tes
 | `POST /api/theses/adopt` | `require_user` | the endpoint | yes |
 | `DELETE /api/theses/{symbol}` | `require_user` | the endpoint | yes |
 | `PUT /api/theses/{symbol}` | `require_user` | the endpoint | yes |
-| `POST /api/tracker/mark` | `_write_guard` | `_is_operator` | no |
-| `POST /api/tracker/scan` | `_write_guard` | `_is_operator` | no |
+| `POST /api/tracker/mark` | `_signed_in_or_operator` | the endpoint | no |
+| `POST /api/tracker/scan` | `_signed_in_or_operator` | the endpoint | no |
 | `GET /api/validation/levels` | `_write_guard` | the endpoint | no |
 | `GET /api/valuation-models` | `require_user` | the endpoint | no |
 | `POST /api/valuation-models` | `require_user` | the endpoint | yes |
@@ -179,7 +180,7 @@ Generated from the app's route table by `tests/support/guard_inventory.py`; `tes
 | `POST /api/watchlists/{watchlist_id}/items` | `require_user` | the endpoint | yes |
 | `DELETE /api/watchlists/{watchlist_id}/items/{symbol}` | `require_user` | the endpoint | yes |
 | `PUT /api/watchlists/{watchlist_id}/order` | `require_user` | the endpoint | yes |
-| `GET /api/weekly` | `_write_guard` | the endpoint | no |
+| `GET /api/weekly` | `_signed_in_or_operator`, `_write_guard` | the endpoint | no |
 
 ### Public routes, by reason
 

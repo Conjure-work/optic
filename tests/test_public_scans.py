@@ -32,6 +32,7 @@ from fastapi.testclient import TestClient
 
 import app.main as main
 from app.analytics import screen
+from tests.support.readers import sign_in_reader
 
 client = TestClient(main.app)
 PLATFORM_VARS = ("RAILWAY_ENVIRONMENT", "RAILWAY_GIT_COMMIT_SHA", "RENDER", "FLY_APP_NAME")
@@ -52,6 +53,20 @@ def hosted_with_a_token(monkeypatch):
 
 
 OWNER = {"X-Optic-Token": "correct-horse"}
+
+
+@pytest.fixture
+def a_reader_is_signed_in(accounts, monkeypatch):
+    """Since 2026-12-02 the scan, the marks and the catalyst scan want a signed-in account (the audit's four open
+    addresses). `client` is a reader's: signed in, sending the page's CSRF value as the page does. The refusal of
+    a signed-out visitor is tests/test_signin_required.py."""
+    # signed in off a platform: a hosted copy marks the cookie Secure and this client speaks plain http
+    monkeypatch.delenv("RAILWAY_ENVIRONMENT")
+    sign_in_reader(client)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
+    yield
+    client.cookies.clear()
+    client.headers.pop("x-optic-csrf", None)
 
 
 @pytest.fixture
@@ -77,6 +92,7 @@ def scans(monkeypatch):
 # ------------------------------------------------------ the portfolio scan
 
 
+@pytest.mark.usefixtures("a_reader_is_signed_in")
 def test_a_reader_can_start_the_portfolio_scan(scans, monkeypatch):
     monkeypatch.setattr(main.paper, "seconds_since_last_scan", lambda: 3600.0)
     r = client.post("/api/tracker/scan", json={})
@@ -84,6 +100,7 @@ def test_a_reader_can_start_the_portfolio_scan(scans, monkeypatch):
     assert r.json()["started"] is True
 
 
+@pytest.mark.usefixtures("a_reader_is_signed_in")
 def test_a_reader_waits_half_an_hour_after_the_last_scan(scans, monkeypatch):
     monkeypatch.setattr(main.paper, "seconds_since_last_scan", lambda: 600.0)
     r = client.post("/api/tracker/scan", json={})
@@ -96,6 +113,7 @@ def test_the_owner_is_never_kept_waiting(scans, monkeypatch):
     assert client.post("/api/tracker/scan", json={}, headers=OWNER).status_code == 200
 
 
+@pytest.mark.usefixtures("a_reader_is_signed_in")
 def test_a_reader_cannot_choose_the_names_that_go_into_the_record(scans, monkeypatch):
     monkeypatch.setattr(main.paper, "seconds_since_last_scan", lambda: 3600.0)
     client.post("/api/tracker/scan", json={"tickers": ["ZZZZ"]})
@@ -105,6 +123,7 @@ def test_a_reader_cannot_choose_the_names_that_go_into_the_record(scans, monkeyp
     assert ["ZZZZ"] in tickers, "the owner may still hand it a list"
 
 
+@pytest.mark.usefixtures("a_reader_is_signed_in")
 def test_a_scan_already_running_is_said_rather_than_doubled(scans, monkeypatch):
     monkeypatch.setattr(main.paper, "progress", lambda: {"running": True})
     assert client.post("/api/tracker/scan", json={}).status_code == 409
@@ -113,6 +132,7 @@ def test_a_scan_already_running_is_said_rather_than_doubled(scans, monkeypatch):
 # ------------------------------------------------------------------ marks
 
 
+@pytest.mark.usefixtures("a_reader_is_signed_in")
 def test_marks_are_open_two_minutes_apart(scans):
     assert client.post("/api/tracker/mark", json={}).status_code == 200
     again = client.post("/api/tracker/mark", json={})
@@ -125,6 +145,7 @@ def test_marks_are_open_two_minutes_apart(scans):
 # ------------------------------------------------------------ catalysts
 
 
+@pytest.mark.usefixtures("a_reader_is_signed_in")
 def test_the_catalyst_scan_is_open_an_hour_apart_under_the_model(monkeypatch):
     """Where each scan is a paid call. The rules reader, the default, is fifteen
     minutes apart: test_catalyst_rules."""

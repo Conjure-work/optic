@@ -49,7 +49,8 @@ def test_the_guards_are_found_by_identity():
     ("GET /api/admin/owner-report", "_owner_only"),
     ("PUT /api/milo/stance", "require_user"),
     ("GET /api/brokerage/workspace/overview", "require_user"),   # through the module's _reader helper
-    ("POST /api/tracker/mark", "_write_guard"),
+    ("POST /api/tracker/mark", "_signed_in_or_operator"),   # was _write_guard, asked as a question through _is_operator
+    ("POST /api/alerts/clear", "_write_guard"),
     ("POST /api/billing/webhook", "verify_signature"),
     ("POST /api/brokerage/webhook", "provider.verify_webhook"),
 ])
@@ -75,3 +76,42 @@ def test_a_route_that_loses_its_guard_is_caught():
     rows = {r["line"]: r["class"] for r in G.inventory(probe)["rows"]}
     assert rows["GET /api/probe/guarded"] == "guarded"
     assert rows["GET /api/probe/open"] == "unclassified"
+
+
+# ---- the four addresses that started work for a signed-out visitor (audit of 2026-11-27, closed 2026-12-02)
+FOUR = ["POST /api/tracker/scan", "POST /api/tracker/mark", "POST /api/catalysts/refresh", "GET /api/weekly"]
+
+
+@pytest.mark.parametrize("line", FOUR)
+def test_the_four_addresses_that_start_work_are_guarded_by_the_sign_in_guard(inv, line):
+    row = next(r for r in inv["rows"] if r["line"] == line)
+    assert row["class"] == "guarded" and "_signed_in_or_operator" in [g for g, _ in row["guards"]], row
+
+
+def test_the_guard_as_a_question_hides_no_open_address():
+    """A route that calls a guard only to ask who the caller is answers everyone; the denial sweep cannot send it.
+    Only the inbox's read state may be one, and it starts nothing."""
+    from tests.support import guard_denials
+    assert set(guard_denials.PREDICATE) == {"POST /api/alerts/seen"}
+
+
+def test_an_open_state_changing_address_needs_a_named_exemption(inv):
+    exempt = G.state_changing_exempt_index()
+    open_ones = G.open_state_changing(inv)
+    assert [l for l in open_ones if l not in exempt] == [], (
+        "public POST, PUT, PATCH or DELETE with no named exemption; guard it or name it in "
+        "tests/support/guard_inventory.py STATE_CHANGING_EXEMPT with its limit")
+    public = {r["line"] for r in inv["rows"] if r["class"] == "public"}
+    assert [l for l in exempt if l not in public] == [], "named as exempt but guarded or no longer served"
+    assert not set(FOUR) & set(exempt)
+    assert all(reason.strip() for reason in exempt.values())
+    assert len(open_ones) == 31 and len(exempt) == 38
+
+
+def test_the_inventory_totals_after_the_four_were_closed(inv):
+    rows = inv["rows"]
+    guarded = [r for r in rows if r["class"] == "guarded"]
+    assert len(rows) == 285 and len(guarded) == 116
+    from tests.support import guard_denials
+    # one signed-out request per guarded address bar the inbox's read state; was 111, the four were not among them
+    assert len(guard_denials.probes(app)) == 115

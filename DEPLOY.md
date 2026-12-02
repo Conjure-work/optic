@@ -163,6 +163,18 @@ operator and not to any user:
     POST /api/alerts/clear       deletes the alert inbox
     POST /api/catalysts/refresh  spends requests and writes to the store
 
+Since 2026-12-02 `scan`, `mark` and `catalysts/refresh`, and the plain write of
+`GET /api/weekly`, are closed to a signed-out visitor: they want a signed-in account, the owner's
+session or this token, and a signed-out request is refused 401 ("Sign in to use this."). A signed-in reader still
+presses the buttons, under the cooldowns (a scan every half hour, marks every two minutes, the catalyst scan every
+fifteen minutes under the rules reader or an hour under the model). The token lifts the cooldowns and is how a
+script or a scheduler calls them with no session:
+
+    curl -X POST -H "X-Optic-Token: $OPTIC_WRITE_TOKEN" "https://theopticterminal.com/api/tracker/mark"
+
+The scheduled scan, the marks and the catalyst scan run inside the process and never reach these addresses, so
+they need nothing. `GET /api/weekly?cached=true` (what the page asks for) stays open and never writes.
+
 Without that gate the hosted ledger is a shared scratchpad: a stranger adding
 trades is indistinguishable from the owner doing it, which destroys the only
 thing a track record is for.
@@ -173,8 +185,9 @@ update again, a model call of up to 6,000 output tokens and about 56 seconds
 anyone could spend on the operator's key and change the week's headline. A
 refused `force` gets the guard's status and a sentence saying what it needs,
 rather than the kept update served as if nothing was asked. A plain
-`GET /api/weekly` stays open to everyone, and the week's first write is still
-whichever reader loads it first. To force it:
+`GET /api/weekly` wants a signed-in account (2026-12-02), and the week's first
+write is still whichever signed-in reader loads it first; a signed-out visitor
+reads what is kept with `cached=true`. To force it:
 
     curl -H "X-Optic-Token: $OPTIC_WRITE_TOKEN" "https://theopticterminal.com/api/weekly?force=true"
 
