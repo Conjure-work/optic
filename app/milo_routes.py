@@ -17,7 +17,7 @@ router = APIRouter()
 # The size of the off-topic set the shipped patterns were held to in the suite (tests/milo_eval/offtopic.py; a test
 # asserts this equals the set's length and that every case was refused). Reported on /api/health so a deploy says
 # which set its refusals passed.
-OFFTOPIC_SET_SIZE = 34
+OFFTOPIC_SET_SIZE = 42
 
 
 def _stances() -> list:
