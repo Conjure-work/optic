@@ -10,6 +10,7 @@ import pytest
 from app import ai, ai_policy as P, milo_data, milo_tools
 from tests import pass3_milo_fakes as F
 from tests.fixtures.audit_financials import raw_financials
+from tests.fixtures import source_calendars as SC
 from tests.fixtures.milo_cash_flow import aapl_raw
 
 USD = lambda t: {"financial_currency": "USD"}                      # noqa: E731
@@ -29,7 +30,8 @@ def _box(raw=None):
 
 # -------------------------------------------------------------------------------------------------- the lookup
 def test_the_lookup_returns_each_quarter_with_its_period_units_and_basis():
-    r = milo_data.cash_flow(lambda t: aapl_raw(), USD, "AAPL")
+    # the dates come from the company's filings (Apple's own calendar); this fixture's statement columns carry them too
+    r = milo_data.cash_flow(lambda t: aapl_raw(), USD, "AAPL", calendar=lambda t: SC.calendar("AAPL"))
     assert r["status"] == "ok" and r["currency"] == "USD" and r["ticker"] == "AAPL"
     assert r["quarters"][0] == {"period": "Q4 FY26", "period_end": "2026-09-26", "operating_cash_flow": 28101000000.0,
                                 "capital_expenditure": -2218000000.0, "capital_spending": 2218000000.0,

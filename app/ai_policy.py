@@ -1959,6 +1959,111 @@ def _rank_table(units: List[Dict[str, Any]], sources: List[Tuple[Dict[str, Any],
     return {"keys": keys, "labels": [r[0] for r in rows], "cols": cols, "time": _time_order(keys), "what": "table"} if cols else None
 
 
+# ---- period end dates (customer retest 2026-11-30, F04)
+#
+# Yahoo Finance dates every statement column to the last day of its month; the company's own filing gives the real
+# last day of the period (Apple's quarter to Sep 27, 2025 is "2025-09-30" on the feed). The cash flow block now
+# carries the filing's date as `period_end`, and the model is told to write it. When an answer still writes the month
+# end of a quarter whose filing date is another day, the date is put right here, from the same block, before the
+# answer is stored, so the text in history carries the date View data shows. A date no block row explains is left as
+# written; a period the block has no date for is never given one.
+_MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+                "November", "December")
+_DATE_WORDS = re.compile(
+    r"\b(?P<mon>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|"
+    r"Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?P<dot>\.?)\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?,?\s+(?P<year>20\d\d)\b")
+_DATE_DMY = re.compile(
+    r"\b(?P<day>\d{1,2})\s+(?P<mon>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
+    r"Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?P<dot>\.?),?\s+(?P<year>20\d\d)\b")
+_DATE_ISO = re.compile(r"\b(?P<year>20\d\d)-(?P<m>\d\d)-(?P<day>\d\d)\b")
+
+
+def _as_date(year: int, month: int, day: int) -> Optional[Any]:
+    import datetime as _dt
+    try:
+        return _dt.date(year, month, day)
+    except ValueError:
+        return None
+
+
+def _month_of(word: str) -> int:
+    return next(i + 1 for i, n in enumerate(_MONTH_NAMES) if n.lower().startswith(word.lower()[:3]))
+
+
+def _block_dates(block: Dict[str, Any]) -> Dict[Any, Any]:
+    """{a month end the feed would write: the filing's date} for every dated period in a cash flow block."""
+    import datetime as _dt
+    source = set()
+    for r in list(block.get("quarters") or []) + list(block.get("fiscal_years") or []):
+        if isinstance(r, dict) and isinstance(r.get("period_end"), str):
+            source.add(r["period_end"][:10])
+    fye = (block.get("basis") or {}).get("fiscal_year_end")
+    if isinstance(fye, str):
+        source.add(fye[:10])
+    ds = set()
+    for iso in source:
+        try:
+            ds.add(_dt.date.fromisoformat(iso))
+        except ValueError:
+            continue
+    out: Dict[Any, Any] = {}
+    for d in ds:
+        ends = [(_dt.date(d.year + (d.month == 12), d.month % 12 + 1, 1) - _dt.timedelta(days=1))]
+        if d.day <= 7:                                           # a year that ends just into a month: the one before
+            ends.append(_dt.date(d.year, d.month, 1) - _dt.timedelta(days=1))
+        for e in ends:
+            if e != d and e not in ds:
+                out.setdefault(e, d)
+    return out
+
+
+def correct_period_dates(text: str, context_text: str, tool_texts: List[Tuple[Dict[str, Any], str]]
+                         ) -> Tuple[str, int]:
+    """(text, n): the answer with each calendar month end that stands for a filed period end replaced by the filing's
+    date, in the style it was written in; n is how many dates were changed."""
+    block = None
+    for t in [context_text] + [body for _, body in tool_texts]:
+        block = block or _find_cash_block(str(t or ""))
+    fix = _block_dates(block) if block else {}
+    if not fix or not text:
+        return text, 0
+    n = 0
+
+    def put(m: "re.Match[str]", e: Any) -> str:
+        nonlocal n
+        n += 1
+        g = m.groupdict()
+        if g.get("m"):
+            return e.isoformat()
+        full = g["mon"].lower() in [x.lower() for x in _MONTH_NAMES]
+        name = _MONTH_NAMES[e.month - 1] if full else _MONTH_NAMES[e.month - 1][:3]
+        if not full and g["mon"].lower() == "sept" and e.month == 9:
+            name = "Sept"
+        name += g.get("dot") or ""
+        if m.re is _DATE_DMY:
+            return "{} {} {}".format(e.day, name, e.year)
+        return "{} {}{} {}".format(name, e.day, "," if "," in m.group(0) else "", e.year)
+
+    def sub(pattern: "re.Pattern[str]", s: str) -> str:
+        def one(m: "re.Match[str]") -> str:
+            g = m.groupdict()
+            month = int(g["m"]) if g.get("m") else _month_of(g["mon"])
+            d = _as_date(int(g["year"]), month, int(g["day"]))
+            e = fix.get(d) if d else None
+            return put(m, e) if e else m.group(0)
+        return pattern.sub(one, s)
+
+    out = text
+    for pat in (_DATE_WORDS, _DATE_DMY, _DATE_ISO):
+        out = sub(pat, out)
+    return out, n
+
+
+def date_note(n: int) -> str:
+    return ("Milo wrote {} period end date{} as a calendar month end; Optic changed {} to the date the company's SEC "
+            "filing gives, the one the Financials page shows.".format(n, "" if n == 1 else "s", "it" if n == 1 else "them"))
+
+
 _BLOCK_SERIES = (("operating cash flow", "operating_cash_flow"), ("capital spending", "capital_spending"),
                  ("free cash flow", "free_cash_flow"))
 

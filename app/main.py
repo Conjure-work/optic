@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import bisect
 import contextvars
 from concurrent.futures import ThreadPoolExecutor
@@ -7870,7 +7871,9 @@ async def _with_cash_flow(history: List[Dict[str, Any]], context: Optional[Dict[
         return context
     try:
         block = await asyncio.wait_for(
-            _run(milo_data.cash_flow, YF_PROVIDER.financials, PROVIDER.quote, ticker), timeout=CASH_FLOW_SECONDS)
+            _run(lambda: milo_data.cash_flow(YF_PROVIDER.financials, PROVIDER.quote, ticker,
+                                             calendar=milo_data.calendar_via(YF_PROVIDER))),
+            timeout=CASH_FLOW_SECONDS)
     except Exception as exc:                                    # noqa: BLE001 - the answer goes out without it
         logging.getLogger("uvicorn.error").warning("milo cash flow block skipped: %s", exc)
         return context
@@ -8868,6 +8871,14 @@ def _tool_fundamentals(ticker: str) -> Dict[str, Any]:
     if isinstance(holding, dict) and holding.get("error") and not holding.get("price"):
         # no price history: said as not found, not as an "ok" result around an error (post-demo Phase 08)
         return {"status": "not_found", "error": "Optic's long-term model has nothing for {}: {}.".format(ticker, holding["error"])}
+    # the statements' columns are the feed's month ends: Milo gets the filings' dates for them (F04, 2026-11-30)
+    try:
+        cal = milo_data.calendar_via(YF_PROVIDER)(ticker)
+    except Exception:                                               # noqa: BLE001 - no filings: no dates
+        cal = None
+    if isinstance(holding, dict) and isinstance(holding.get("revenue_multiple"), dict):
+        holding = dict(holding, revenue_multiple=copy.deepcopy(holding["revenue_multiple"]))   # the page's copy keeps its keys
+        milo_data.source_dated_fundamentals({"holding": holding}, cal)
     return milo_tools.with_figures(milo_tools.compact_generic(
         "Optic's long-term model (Yahoo Finance prices and statements, SEC filings)",
         {"holding": holding, "close_defence": defence_mod.for_longterm(holding)},
@@ -8895,6 +8906,11 @@ def _tool_valuation(ticker: str) -> Dict[str, Any]:
 def _tool_earnings(ticker: str) -> Dict[str, Any]:
     quote = PROVIDER.quote(ticker)
     out = earnings_mod.analyse(PROVIDER, YF_PROVIDER, ticker, quote, rate=_rate())
+    try:
+        cal = milo_data.calendar_via(YF_PROVIDER)(ticker)
+    except Exception:                                               # noqa: BLE001 - no filings: no dates
+        cal = None
+    out = milo_data.source_dated_earnings(copy.deepcopy(out), cal)   # a copy: the page's cached panel keeps its keys
     return milo_tools.compact_generic(
         "Optic's earnings panel (Yahoo Finance estimates and history, the delayed option chain)", out,
         datetime.now(timezone.utc).isoformat())

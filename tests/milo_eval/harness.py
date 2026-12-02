@@ -121,6 +121,9 @@ def world(user: Optional[str] = None, extra: Optional[Dict[str, Any]] = None):
         mock.patch.object(m.PROVIDER, "quote", extra.get("quote", F.quote)),
         mock.patch.object(m.YF_PROVIDER, "quote", extra.get("quote", F.quote)),
         mock.patch.object(m.YF_PROVIDER, "financials", extra.get("financials", F.financials_raw)),
+        # the company's filings, for the dates of its periods (F04, 2026-11-30): none unless a case brings them
+        mock.patch.object(m.YF_PROVIDER, "sec_filings",
+                          extra.get("sec_filings", lambda t: (None, None, "No SEC filings in this fixture."))),
         mock.patch.object(m.YF_PROVIDER, "history", lambda t, period="5y", interval="1d": F.history_frame(t, period, interval)),
         mock.patch.object(m.news_mod, "analyse", lambda p, t, n=12: F.news(t, n)),
         mock.patch.object(m, "_swing_snapshot", F.swing_snapshot),
