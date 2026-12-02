@@ -105,7 +105,7 @@ def test_an_open_state_changing_address_needs_a_named_exemption(inv):
     assert [l for l in exempt if l not in public] == [], "named as exempt but guarded or no longer served"
     assert not set(FOUR) & set(exempt)
     assert all(reason.strip() for reason in exempt.values())
-    assert len(open_ones) == 31 and len(exempt) == 35
+    assert len(open_ones) == 31 and len(exempt) == 38
 
 
 def test_the_inventory_totals_after_the_four_were_closed(inv):

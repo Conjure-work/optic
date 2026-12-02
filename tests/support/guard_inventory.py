@@ -140,12 +140,16 @@ STATE_CHANGING_EXEMPT: Dict[str, List[str]] = {
     ],
     ("Computations on what the reader sends, stored nowhere: the answer is computed and discarded"): [
         "POST /api/digest", "POST /api/options/{ticker}/analyze", "POST /api/paper/mark", "POST /api/portfolio-risk/positions",
-        "POST /api/retirement", "POST /api/screener", "POST /api/signals/followup", "POST /api/valuation-models/replay",
+        "POST /api/retirement", "POST /api/signals/followup", "POST /api/valuation-models/replay",
         "POST /api/valuation/{ticker}/run", "POST /api/valuation/{ticker}/sotp", "POST /api/watches/check",
     ],
-    ("GETs that can start work for a signed-out visitor, left open and reported to the owner 2026-12-02: a kept answer is served "
-     "to everyone and a model read or rebuild is shared by key (per release, per symbol-hour, per day); none has a sign-in guard yet"): [
+    ("Addresses that can start work for a signed-out visitor, left open and reported to the owner 2026-12-02: a kept answer is served "
+     "to everyone and a model read or rebuild is shared by key (per release, per symbol-hour, per day), and the universe ranking "
+     "(about three thousand downloads) is built on a visitor's first need for it, one at a time with a retry wait (`_ensure_ranking`: "
+     "GET /api/scanners, GET /api/scanners/{scan_id}, GET /api/priority, GET /api/evaluate, POST /api/screener); GET /api/brief "
+     "also takes force=true from anyone, which rebuilds today's brief; none has a sign-in guard yet"): [
         "GET /api/brief", "GET /api/catalyst-mode", "GET /api/sectors/{symbol}/read", "GET /api/evaluate",
+        "GET /api/scanners", "GET /api/scanners/{scan_id}", "GET /api/priority", "POST /api/screener",
     ],
 }
 STATE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
