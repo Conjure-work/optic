@@ -60,10 +60,21 @@ def test_a_quarter_whose_free_cash_flow_does_not_reconcile_has_none():
 
 
 def test_a_missing_input_leaves_free_cash_flow_out_not_zero():
+    # the feed's free cash flow here is operating cash flow itself: capital expenditure taken as zero
+    raw = copy.deepcopy(fx.raw_financials("discrete"))
+    raw["cashflow_quarterly"]["rows"]["Capital Expenditure"][2] = None
+    raw["cashflow_quarterly"]["rows"]["Free Cash Flow"][2] = raw["cashflow_quarterly"]["rows"]["Operating Cash Flow"][2]
+    f = fundamentals.analyse_financials(raw)
+    assert f["quarterly_cash"]["free_cash_flow"][2] is None and 2 in f["quarterly_cash_basis"]["fcf_unavailable"]
+    assert f["quarterly_cash_basis"]["fcf_no_capex"] == [2]
+
+
+def test_a_source_free_cash_flow_with_no_capital_expenditure_is_kept_and_marked_the_sources_own():
     raw = copy.deepcopy(fx.raw_financials("discrete"))
     raw["cashflow_quarterly"]["rows"]["Capital Expenditure"][2] = None
     f = fundamentals.analyse_financials(raw)
-    assert f["quarterly_cash"]["free_cash_flow"][2] is None and 2 in f["quarterly_cash_basis"]["fcf_unavailable"]
+    assert f["quarterly_cash"]["free_cash_flow"][2] == 21.0 and f["quarterly_cash_basis"]["fcf_source_own"] == [2]
+    assert f["quarterly_cash_basis"]["fcf_unavailable"] == []
 
 
 def test_no_quarterly_statement_means_no_lines():

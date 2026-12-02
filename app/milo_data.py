@@ -224,12 +224,18 @@ CASH_SOURCE = ("The company's cash flow statements as Yahoo Finance carries them
 CASH_FIELDS = ("Every money field is a whole amount in `currency`, not thousands or millions. Each quarter is one "
                "fiscal quarter alone, three months, not the year to date. capital_expenditure is negative (cash out); "
                "capital_spending is the same amount as a positive number. free_cash_flow is operating_cash_flow plus "
-               "capital_expenditure and is not a GAAP line. A null field is unavailable for that period: say so, "
+               "capital_expenditure and is not a GAAP line; it is shown only where both are present, or where the data source "
+               "gives it itself (`free_cash_flow_source_own`, which you say is the source's own, not worked out by Optic). A null field is unavailable for that period: say so, "
                "never work it out. period_end is the last day of that period as the company's own SEC filing gives it, the date the "
                "Financials page shows under View data (a 52 or 53 week filer's quarter ends on a Saturday, not on "
                "a month end); write that date, never a calendar month end or quarter end. Where period_end is null "
                "no filing gives the date: name the period without a date.")
 _CASH_LINES = ("operating_cash_flow", "capital_expenditure", "free_cash_flow")
+NO_CAPEX_NOTE = ("Free cash flow is unavailable for this quarter: the data has no capital expenditure for it, and its "
+                 "own free cash flow only repeats operating cash flow, as if the missing line were zero. Optic does not "
+                 "show a figure worked out from an input that is not there.")
+OWN_FCF_NOTE = ("The data source gives this free cash flow itself; the capital expenditure behind it is not in the data, "
+                "so Optic has not worked it out and cannot check it.")
 
 
 def _is_number(v: Any) -> bool:
@@ -449,6 +455,7 @@ def cash_flow(statements: Callable[..., Dict[str, Any]], quote: Callable[..., Di
         return body
 
     gone = set(basis.get("fcf_unavailable") or [])
+    no_capex, own = set(basis.get("fcf_no_capex") or []), set(basis.get("fcf_source_own") or [])
     rows: List[Any] = []
     for i, end in enumerate(q_periods[:quarters]):
         vals = {k: _cash_at(qc.get(k), i) for k in _CASH_LINES}
@@ -465,11 +472,18 @@ def cash_flow(statements: Callable[..., Dict[str, Any]], quote: Callable[..., Di
                 row["note"] = ("Unavailable for this quarter: the statements give it year to date and the quarter "
                                "before it is not on hand to take it from.")
                 row["_why"] = True
+            elif i in no_capex:
+                row["note"] = NO_CAPEX_NOTE
             elif i in gone:
                 row["note"] = ("Free cash flow is unavailable for this quarter: operating cash flow, capital "
                                "expenditure and free cash flow do not reconcile on the feed.")
+            elif vals["operating_cash_flow"] is not None and vals["capital_expenditure"] is None:
+                row["note"] = "The feed has no capital expenditure figure for this quarter."
             else:
                 row["note"] = "The feed has no figure for this quarter."
+        if i in own:
+            row["free_cash_flow_source_own"] = True
+            row["free_cash_flow_note"] = OWN_FCF_NOTE
         rows.append(row)
     kept = [j for j, r in enumerate(rows) if r["_has"]]
     first, last = (kept[0], kept[-1]) if kept else (0, -1)
@@ -490,6 +504,9 @@ def cash_flow(statements: Callable[..., Dict[str, Any]], quote: Callable[..., Di
     else:
         said = ("As Yahoo Finance reports each quarter; there are not four quarters of one fiscal year on hand to "
                 "check them against the year's total.")
+    from .figures import periods as periods_mod
+    shown_ends = q_periods[first:last + 1] if kept else []
+    holes = [g["text"] for g in periods_mod.quarter_gaps(cal, shown_ends)]
     with_numbers = [r["period_end"] for r in rows if r["period_end"] and any(r[k] is not None for k in _CASH_LINES)]
     body.update({
         "as_of": max(with_numbers) if with_numbers else (fiscal_years[0]["period_end"] if fiscal_years else None),
@@ -499,6 +516,8 @@ def cash_flow(statements: Callable[..., Dict[str, Any]], quote: Callable[..., Di
                   "quarters_sum_operating_cash_flow": basis.get("sum"),
                   "fiscal_year_operating_cash_flow": basis.get("annual"), "said": said},
         "fiscal_years": fiscal_years, "fields": CASH_FIELDS})
+    if holes:
+        body["missing_quarters"] = holes
     return body
 
 

@@ -279,6 +279,43 @@ def _quarter_no(label: Optional[str]) -> Optional[Tuple[str, int]]:
         return None
 
 
+def _fcf_without_capex(ocf: Any, fcf: Any) -> bool:
+    """True when a free cash flow figure is operating cash flow itself: what a feed prints when it has no capital
+    expenditure line and takes the missing line as zero. Such a figure was worked out from an input that is not there."""
+    return _num(ocf) and _num(fcf) and _within(float(fcf), float(ocf), rel=1e-6, floor=1.0)
+
+
+def _reconcile_fcf(out: Dict[str, Any], reported: Dict[str, Any]) -> None:
+    """Free cash flow in a block of quarters is shown only where every input is present (round three close,
+    2026-12-02, JPMorgan). Operating cash flow, capital expenditure and the feed's free cash flow must all be there
+    and agree. Where capital expenditure is absent: a free cash flow equal to operating cash flow is the feed taking
+    the missing line as zero, so it is None (and counted in `fcf_unavailable`, with the reason in `fcf_no_capex`);
+    one that differs is the source's own figure, kept and listed in `fcf_source_own`, not worked out here. This ran
+    only after a fiscal year had been checked, so a company with no four-quarter year (a bank) got the feed's figure
+    as it came; it now runs for every block."""
+    lines = out["lines"]
+    out["fcf_no_capex"], out["fcf_source_own"] = [], []
+    if lines["free_cash_flow"] is None:
+        return
+    o, c, f = lines["operating_cash_flow"] or [], lines["capital_expenditure"] or [], lines["free_cash_flow"]
+    gone = []
+    for j in range(len(f)):
+        ov = o[j] if j < len(o) else None
+        cv = c[j] if j < len(c) else None
+        fv = f[j]
+        if _num(ov) and _num(cv) and _num(fv) and _within(fv, ov + cv, floor=1.0):
+            continue
+        if _num(ov) and not _num(cv) and _num(fv) and not _fcf_without_capex(ov, fv):
+            out["fcf_source_own"].append(j)        # the source's own figure; capital expenditure is not there to check it
+            continue
+        f[j] = None
+        if _num(ov) or _num(cv) or _num(reported["free_cash_flow"][j] if j < len(reported["free_cash_flow"]) else None):
+            gone.append(j)
+            if _num(ov) and not _num(cv):
+                out["fcf_no_capex"].append(j)
+    out["fcf_unavailable"] = gone
+
+
 def quarterly_cash_basis(q_periods: List[str], a_periods: List[str],
                          quarter_lines: Dict[str, Any], annual_lines: Dict[str, Any]) -> Dict[str, Any]:
     """What the provider's quarterly cash-flow figures are, checked against the fiscal year's own (audit 2026-11-27,
@@ -318,6 +355,7 @@ def quarterly_cash_basis(q_periods: List[str], a_periods: List[str],
         checked = (i, idx)
         break
     if checked is None:
+        _reconcile_fcf(out, reported)          # no fiscal year to check against is no reason to trust a free cash flow
         return out
     i, idx = checked
     annual = float(ocf_a[i])
@@ -346,21 +384,7 @@ def quarterly_cash_basis(q_periods: List[str], a_periods: List[str],
                     pv = src[pj] if pj is not None and pj < len(src) else None
                     conv.append(float(v) - float(pv) if _num(pv) else None)
             out["lines"][name] = conv
-    # free cash flow reconciles to operating cash flow plus capital expenditure, or it is not shown
-    lines = out["lines"]
-    if lines["free_cash_flow"] is not None:
-        o, c, f = lines["operating_cash_flow"] or [], lines["capital_expenditure"] or [], lines["free_cash_flow"]
-        gone = []
-        for j in range(len(f)):
-            ov = o[j] if j < len(o) else None
-            cv = c[j] if j < len(c) else None
-            fv = f[j]
-            ok = _num(ov) and _num(cv) and _num(fv) and _within(fv, ov + cv, floor=1.0)
-            if not ok:
-                f[j] = None
-                if _num(ov) or _num(cv) or _num(reported["free_cash_flow"][j] if j < len(reported["free_cash_flow"]) else None):
-                    gone.append(j)
-        out["fcf_unavailable"] = gone
+    _reconcile_fcf(out, reported)
     return out
 
 
@@ -415,6 +439,12 @@ def analyse_financials(raw: Dict[str, Any]) -> Dict[str, Any]:
     # Financials, 2026-10-20); the diluted share count behind EPS, yearly and quarterly
     ocf = _pick_row(cash, "operating_cash_flow", a_periods) if a_periods else None
     capex = _pick_row(cash, "capital_expenditure", a_periods) if a_periods else None
+    # a fiscal year's free cash flow that is operating cash flow where capital expenditure is absent is the feed taking
+    # the missing line as zero: not shown (round three close, 2026-12-02)
+    if fcf and ocf:
+        fcf = [None if (_fcf_without_capex(ocf[i] if i < len(ocf) else None, v)
+                        and not _num(capex[i] if capex and i < len(capex) else None)) else v
+               for i, v in enumerate(fcf)]
     cash_hist = _pick_row(balance, "cash", a_periods) if a_periods else None
     debt_hist = _pick_row(balance, "total_debt", a_periods) if a_periods else None
     # the balance sheet's shape at each fiscal year end (Pass 2, Financials as charts): what the company holds against
@@ -499,7 +529,7 @@ def analyse_financials(raw: Dict[str, Any]) -> Dict[str, Any]:
         # flow None where the three figures do not reconcile (quarterly_cash_basis)
         "quarterly_cash": {k: cash_basis["lines"][k] for k in ("operating_cash_flow", "capital_expenditure", "free_cash_flow")},
         "quarterly_cash_reported": cash_basis["reported"],
-        "quarterly_cash_basis": {k: cash_basis[k] for k in ("basis", "fiscal_year", "sum", "annual", "fcf_unavailable")},
+        "quarterly_cash_basis": {k: cash_basis.get(k) for k in ("basis", "fiscal_year", "sum", "annual", "fcf_unavailable", "fcf_no_capex", "fcf_source_own")},
         # Yahoo carries the filings' statements; the diluted EPS here is the statement's (GAAP), which is not
         # the basis analysts' estimates and surprises use (usually adjusted)
         "source": "The company's annual and quarterly statements as Yahoo Finance carries them.",

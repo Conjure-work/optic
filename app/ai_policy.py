@@ -1942,6 +1942,51 @@ _SPAN_PART = re.compile(r"\b(?:except|apart\s+from|aside\s+from|other\s+than|but
 _SPAN_UNSURE = re.compile(r"\b(?:not|never|no|if|would|could|might|may|until|before|after|then|since|from)\b|n't", _I)
 
 
+# ---- a table's heading carries the unit of a column of cells (round three close, 2026-12-02, Adobe's first answer)
+#
+# Asked for ADBE's five quarters, Milo headed its columns "Operating cash flow (US$ billions)" and "Capital spending
+# (US$ millions)" and wrote "$2.165" and "$58" under them. Grounding read each row on its own: "$58" was 58 dollars
+# and "$2.165" was 2.165 dollars, neither in the data, so every true row was removed and one row was left. A cell
+# is a figure in the unit its heading names. The check now reads it so before it looks for the figure in the data:
+# "$58" under "(US$ millions)" is $58 million and is found; "$58" under "(US$ billions)" is $58 billion and is not,
+# so a wrong figure is still removed. Only a cell that carries a "$" is read this way, and a cell that states its
+# own unit ("$58 million") is never rescaled.
+_HEAD_UNIT_WORD = (r"(?P<unit>trillions?|billions?|millions?|thousands?|tn|bn|mn|[tbmk])")
+_HEAD_UNIT_IN = re.compile(r"(?:\(\s*|,\s*|\bin\s+)(?:in\s+)?(?P<cur>us\s?\$|us\s?dollars?|usd|[$\u20ac\u00a3]|eur|gbp)?\s*"
+                           + _HEAD_UNIT_WORD + r"\s*(?:\)|$)", _I)
+_HEAD_UNIT_SCALE = {"t": 1e12, "tn": 1e12, "trillion": 1e12, "b": 1e9, "bn": 1e9, "billion": 1e9, "m": 1e6, "mn": 1e6,
+                    "million": 1e6, "k": 1e3, "thousand": 1e3}
+_SCALE_WORD = {1e12: "trillion", 1e9: "billion", 1e6: "million", 1e3: "thousand"}
+_MONEY_CELL = re.compile(r"^(?P<pre>[\s*_(]*)(?P<sign>[-+\u2212]?)\s*(?P<dollar>\$)\s?(?P<num>\d[\d,]*(?:\.\d+)?)(?P<post>[\s*_)]*)$")
+
+
+def _head_scale(head: str) -> Optional[float]:
+    """The scale a column heading gives its cells ("(US$ billions)" is 1e9, "($M)" 1e6), or None."""
+    m = _HEAD_UNIT_IN.search(str(head or ""))
+    if not m:
+        return None
+    u = m.group("unit").lower()
+    return _HEAD_UNIT_SCALE.get(u[:-1] if u.endswith("s") and u[:-1] in _HEAD_UNIT_SCALE else u)
+
+
+def scaled_row(row: str, head: str) -> str:
+    """A table row with each "$" cell that has no unit of its own written out in the unit its column heading names,
+    so it is checked as the figure the reader sees. A row that needs no change is returned as it came."""
+    cells = [c.strip() for c in row.strip().strip("|").split("|")]
+    heads = [c.strip() for c in str(head or "").strip().strip("|").split("|")]
+    if len(cells) != len(heads):
+        return row
+    out, changed = [], False
+    for h, c in zip(heads, cells):
+        scale = _head_scale(h)
+        m = _MONEY_CELL.match(c) if scale else None
+        if m:
+            c = "{}{}${} {}{}".format(m.group("pre"), m.group("sign"), m.group("num"), _SCALE_WORD[scale], m.group("post"))
+            changed = True
+        out.append(c)
+    return "| " + " | ".join(out) + " |" if changed else row
+
+
 def _cells(line: str) -> List[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
@@ -2002,7 +2047,7 @@ def _rank_table(units: List[Dict[str, Any]], sources: List[Tuple[Dict[str, Any],
         return None
     raw = _cells(parts[0])
     heads, rows = [_plain(c) for c in raw], [_cells(r) for r in parts[2]]
-    if any(len(r) != len(heads) for r in rows) or any(_check_figures(r, sources, [])[0] for r in parts[2]):
+    if any(len(r) != len(heads) for r in rows) or any(_check_figures(scaled_row(r, parts[0]), sources, [])[0] for r in parts[2]):
         return None
     keys = [_row_key(r[0]) for r in rows]
     if len(set(keys)) != len(keys):
@@ -2610,7 +2655,7 @@ def ground(answer: str, context_text: str, tool_texts: List[Tuple[Dict[str, Any]
             keep = []
             figured = False
             for r in rows:
-                bad, money = _check_figures(r, sources, cited)
+                bad, money = _check_figures(scaled_row(r, head), sources, cited)
                 if bad:
                     removed_items.append({"kind": "table_row", "text": r.strip()})
                 else:

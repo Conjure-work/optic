@@ -879,7 +879,12 @@ flow, capex or free cash flow figure from memory, from the page's other numbers 
 `period` gives it, write every amount with its currency sign and scale ("$28.1 billion"), and say in one \
 sentence how the quarters were checked (`basis.said`). `period_end` is the last day of that period as the company's own SEC filing gives it, the date the Financials page shows under View data; write that date for a period, never a calendar month end or quarter end, and where it is null name the period without a date. Capital expenditure is cash out: give it as capital \
 spending from `capital_spending`, or with a minus sign. Where a field is null, say that figure is unavailable \
-for that quarter; never work it out from the other two or from memory.
+for that quarter; never work it out from the other two or from memory. Free cash flow follows the same rule: where \
+`free_cash_flow` is null, or `capital_spending` is null, free cash flow is unavailable for that quarter and the table \
+says so; never fill it with operating cash flow. Where a row has `free_cash_flow_source_own`, the figure is the \
+data source's own and Optic did not work it out from the other two: say that. A table of amounts uses one unit in \
+every money column, named in each heading, or the scale is written in every cell ("$85 million"); never billions in \
+one column and millions in another. When `missing_quarters` is present, say which quarter the data does not carry.
 - `cash_flow.order` (and `order` in get_cash_flow) is Optic's own comparison of those quarters. Every word of rank \
 or direction about operating cash flow, capital spending or free cash flow comes from it: "lowest", "highest", \
 "second lowest" from `latest_five` or `latest_four` when your table is those quarters, otherwise from the position \

@@ -193,7 +193,7 @@ function statements(sym) {
   const cal = PER.calendarOf(D.t), basis = PER.basisOf(D.t) || 'Basis not stated';
   const src = sourceLine(f.source ? clean(f.source).replace(/\.\s*$/, '') : STATEMENTS_SOURCE);
   return html`<section class="section" id="fin-statements" aria-labelledby="st-h"><div class="section-head"><div><h2 class="t-h2" id="st-h">Statements</h2>
-      ${periodLine({ type: V.q ? 'quarter' : 'annual', basis, what: PER.range(V.desc), filing: PER.latestFiling(V.desc), notes: PER.notes(V.desc, cal) })}<p class="section-sub">${clean(f.source || "The company's statements as Yahoo Finance carries them.")} In ${ccyWords()}${ccy !== 'USD' ? ', as the company files; the share price is in US dollars' : ''}.</p></div>
+      ${periodLine({ type: V.q ? 'quarter' : 'annual', basis, what: PER.range(V.desc), filing: PER.latestFiling(V.desc), notes: PER.notes(V.desc, cal).concat(V.q ? PER.gapNotes(D.t) : []) })}<p class="section-sub">${clean(f.source || "The company's statements as Yahoo Finance carries them.")} In ${ccyWords()}${ccy !== 'USD' ? ', as the company files; the share price is in US dollars' : ''}.</p></div>
       ${(f.quarterly_periods || []).length ? seg(period, [['year', 'Fiscal years'], ['quarter', 'Quarters']]) : ''}</div>
     <div class="fv-grid">
       <figure class="fv" data-v2-metric=""><figcaption><h3>Revenue and profit</h3><p class="fv-take">${FV.profitLine(a.revenue, a.net_income, labels, C.back, C.against, usd)}</p>${qoq ? html`<p class="fv-take fv-sub">${qoq}</p>` : ''}
@@ -234,8 +234,11 @@ export function qcashCaption(f, V, Y) {
   const basis = b.basis === 'discrete' ? `The four quarters of ${fy} add up to the fiscal-year total.`
     : b.basis === 'year_to_date' ? 'The statements give these year to date; each quarter here is that figure less the quarter before it in the same fiscal year.'
     : 'As Yahoo Finance reports each quarter; there are not four quarters of one fiscal year on hand to check them against the year\'s total.';
-  const gone = (b.fcf_unavailable || []).map((i) => V.said(i));
-  return `Quarters, ${ccyWords()}. Each bar is one fiscal quarter alone, three months, not the year to date. Free cash flow is operating cash flow less capital spending, which is shown as cash out. ${basis}${gone.length ? ` Free cash flow is left out for ${gone.join(', ')} because the three figures do not reconcile there.` : ''}`;
+  const noCapex = b.fcf_no_capex || [], own = b.fcf_source_own || [];
+  const gone = (b.fcf_unavailable || []).filter((i) => !noCapex.includes(i)).map((i) => V.said(i));
+  const noCap = noCapex.map((i) => V.said(i));
+  const src = own.map((i) => V.said(i));
+  return `Quarters, ${ccyWords()}. Each bar is one fiscal quarter alone, three months, not the year to date. Free cash flow is operating cash flow less capital spending, which is shown as cash out. ${basis}${gone.length ? ` Free cash flow is left out for ${gone.join(', ')} because the three figures do not reconcile there.` : ''}${noCap.length ? ` Free cash flow is left out for ${noCap.join(', ')} because the data has no capital spending for it, and its own free cash flow only repeats operating cash flow.` : ''}${src.length ? ` Free cash flow for ${src.join(', ')} is the data source's own figure; the capital spending behind it is not in the data, so Optic has not worked it out.` : ''}`;
 }
 // A statement or segment column's heading: the company's name for the period with its end date under it, or the date
 // alone when no filing names it (Handoff 2).

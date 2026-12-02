@@ -99,6 +99,10 @@ export function notes(ds, cal = null) {
   return [...new Set(out)];
 }
 
+/** The quarters the statements have no column for, said once each (the server's statements.gaps, from
+ * periods.quarter_gaps): a quarter missing between two columns is told to the reader, never left as a silent hole. */
+export const gapNotes = (t, which = 'quarterly') => ((((((t || {}).figures || {}).periods || {}).statements || {}).gaps || {})[which]) || [];
+
 /** The filing that reported the newest of these periods, when one did. */
 export function latestFiling(ds) {
   const xs = (ds || []).filter((d) => d && d.available && d.filing && d.filing.url).sort((a, b) => (a.end < b.end ? 1 : -1));
