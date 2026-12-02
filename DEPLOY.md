@@ -163,8 +163,8 @@ operator and not to any user:
     POST /api/alerts/clear       deletes the alert inbox
     POST /api/catalysts/refresh  spends requests and writes to the store
 
-Since 2026-12-02, three of the four (`scan`, `mark` and `catalysts/refresh`, with the plain write of
-`GET /api/weekly`) are not open to a signed-out visitor either: they want a signed-in account, the owner's
+Since 2026-12-02 `scan`, `mark` and `catalysts/refresh`, and the plain write of
+`GET /api/weekly`, are closed to a signed-out visitor: they want a signed-in account, the owner's
 session or this token, and a signed-out request is refused 401 ("Sign in to use this."). A signed-in reader still
 presses the buttons, under the cooldowns (a scan every half hour, marks every two minutes, the catalyst scan every
 fifteen minutes under the rules reader or an hour under the model). The token lifts the cooldowns and is how a
