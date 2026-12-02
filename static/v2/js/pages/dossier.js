@@ -610,6 +610,26 @@ function mountFigures(main) {
 }
 
 /* ---------------- page ---------------- */
+// Where focus is when the page redraws (a redraw comes whenever one of its reads lands, so it can fall between any two key
+// presses): on a Show more or a Show less, or on the heading Show more moved focus to. Each is found again in the new
+// page, so a keyboard reader's place is never lost to data arriving (the keyboard journey, gauntlet round three).
+function sectionFocusKey(el) {
+  const sm = el.dataset.v2ShowMore, sl = el.dataset.v2ShowLess;
+  if (sm) return `sm:${sm}`;
+  if (sl) return `sl:${sl}`;
+  if (el.getAttribute('tabindex') !== '-1') return '';
+  if (el.id) return `hd:${el.id}`;
+  const box = el.closest('[data-v2-ov-panel]');
+  return box ? `ph:${box.dataset.v2OvPanel}` : '';
+}
+function sectionFocusEl(key, main) {
+  const at = key.indexOf(':'), kind = key.slice(0, at), id = key.slice(at + 1);
+  if (kind === 'sm') return $(`[data-v2-show-more="${id}"]`, main);
+  if (kind === 'sl') return $(`[data-v2-show-less="${id}"]`, main);
+  if (kind === 'hd') return document.getElementById(id);
+  if (kind === 'ph') { const box = $(`[data-v2-ov-panel="${id}"]`, main); return box && ($('h2', box) || box); }
+  return null;
+}
 function paint(main, sym) {
   if (!live) return;
   const swapped = advMoved; advMoved = false;
@@ -620,7 +640,7 @@ function paint(main, sym) {
   const mode = level === 'advanced' ? 'advanced' : 'simple';
   const keepFocus = document.activeElement && main.contains(document.activeElement) ? document.activeElement : null;
   // the page's heading, focused on arrival for a screen reader, keeps focus through the redraws as data arrives
-  const key = keepFocus && (keepFocus.dataset.v2Answer || keepFocus.dataset.v2Range || keepFocus.dataset.v2Watch || (keepFocus.dataset.v2Level ? `lv:${keepFocus.dataset.v2Level}` : '') || (keepFocus.tagName === 'H1' ? 'h1' : ''));
+  const key = keepFocus && (keepFocus.dataset.v2Answer || keepFocus.dataset.v2Range || keepFocus.dataset.v2Watch || (keepFocus.dataset.v2Level ? `lv:${keepFocus.dataset.v2Level}` : '') || (keepFocus.tagName === 'H1' ? 'h1' : '') || sectionFocusKey(keepFocus));
   // what the reader opened stays open while later data arrives
   const openDetails = $$('details[open] summary', main).map((x) => x.textContent.trim());
   const openEvs = $$('[data-v2-ev][aria-expanded="true"]', main).map((x) => x.getAttribute('aria-controls'));
@@ -701,8 +721,8 @@ function paint(main, sym) {
     setTimeout(() => { if (st && st.isConnected) st.textContent = `Showing the ${mode} analysis.`; }, 60);
   }
   if (key) {
-    const el = key.startsWith('lv:') ? $(`[data-v2-level="${key.slice(3)}"]`, main) : key === 'h1' ? $('h1', main) : $(`[data-v2-answer="${key}"],[data-v2-range="${key}"],[data-v2-watch="${key}"]`, main);
-    if (el) { if (key === 'h1') el.setAttribute('tabindex', '-1'); el.focus({ preventScroll: true }); }
+    const el = sectionFocusEl(key, main) || (key.startsWith('lv:') ? $(`[data-v2-level="${key.slice(3)}"]`, main) : key === 'h1' ? $('h1', main) : $(`[data-v2-answer="${key}"],[data-v2-range="${key}"],[data-v2-watch="${key}"]`, main));
+    if (el) { if (key === 'h1') el.setAttribute('tabindex', '-1'); else if (key.startsWith('ph:') || key.startsWith('hd:')) el.setAttribute('tabindex', '-1'); el.focus({ preventScroll: true }); }
   }
 }
 
