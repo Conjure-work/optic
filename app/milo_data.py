@@ -273,6 +273,43 @@ def calendar_via(yf_provider: Any) -> Callable[[str], Optional[Dict[str, Any]]]:
 NO_DATE_NOTE = ("No SEC filing Optic has read gives this period's end date, so none is stated; name the period "
                 "without a date.")
 
+def _redate(row: Dict[str, Any], provider_end: Any, kind: str, calendar: Optional[Dict[str, Any]]) -> None:
+    end, name = source_period(calendar, provider_end, kind)
+    row["period"] = end
+    if name:
+        row["fiscal"] = name
+    if end is None:
+        row["period_end_note"] = NO_DATE_NOTE
+
+
+def source_dated_earnings(out: Dict[str, Any], calendar: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The earnings panel's growth rows for Milo: each row's `period` is the feed's month end (a page matches its
+    columns by it); for Milo it is the filing's date, or null with a note where no filing gives one (F04, 2026-11-30)."""
+    growth = (out or {}).get("growth") if isinstance(out, dict) else None
+    for key, kind in (("quarterly", "quarter"), ("annual", "annual")):
+        for r in (growth or {}).get(key) or []:
+            if isinstance(r, dict):
+                _redate(r, r.get("period"), kind, calendar)
+                r.pop("period_info", None)
+    return out
+
+
+def source_dated_fundamentals(out: Dict[str, Any], calendar: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The long-term model's revenue by fiscal year and by quarter (`holding.revenue_multiple`), dated by the filings
+    in place of the feed's month ends; a year is labelled with the company's own name for it."""
+    rm = (((out or {}).get("data") or out or {}).get("holding") or {}).get("revenue_multiple") if isinstance(out, dict) else None
+    rm = rm if isinstance(rm, dict) else {}
+    for key, kind in (("years", "annual"), ("quarters", "quarter")):
+        for r in rm.get(key) or []:
+            if isinstance(r, dict):
+                _redate(r, r.get("period"), kind, calendar)
+                if r.get("fiscal"):
+                    r["label"] = r["fiscal"]
+                elif r.get("period") is None:
+                    r.pop("label", None)
+    return out
+
+
 
 def _cash_row(period: Any, end: Any, values: Dict[str, Any]) -> Dict[str, Any]:
     capex = values["capital_expenditure"]

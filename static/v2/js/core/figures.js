@@ -58,6 +58,10 @@ export function quoteForMilo(q) {
 }
 // The statements without the provider's guessed fiscal names ("FY26" for Home Depot's fiscal 2025), with each column's
 // period as the filings name and date it instead (Handoff 2), when the page has the registry's block.
+// The provider dates every column to the last day of its month (Apple's quarter to Sep 27, 2025 is "2025-09-30"), and
+// Milo wrote those dates as period ends (customer retest 2026-11-30, F04). So the column dates Milo gets are the
+// filings' own, the dates View data shows, each in the place of the provider's; a column no filing reports has none,
+// and the label says so. The columns stay in the provider's order, so the statement arrays still line up with them.
 export function companyForMilo(c, block = null) {
   const fin = c && c.financials;
   if (!fin || typeof fin !== 'object') return c;
@@ -66,11 +70,20 @@ export function companyForMilo(c, block = null) {
   const out = { ...fin, margins, balance_sheet: bs };
   delete out.annual_fiscal; delete out.quarterly_fiscal; delete out.fiscal_year_end;
   const st = ((block || {}).periods || {}).statements;
+  const filed = (d) => !!(d && d.available && d.dated_by === 'filing' && d.end && !d.projected);
+  const endOf = (d) => (filed(d) ? String(d.end).slice(0, 10) : null);
   if (st) {
-    const words = (d) => (d && d.label ? `${d.short ? `${d.short}, ` : ''}${d.label}` : 'Period labels unavailable');
+    const words = (d) => (filed(d) ? `${d.short ? `${d.short}, ` : ''}${d.label}` : (d && d.available ? `${d.short ? `${d.short}, ` : ''}no SEC filing Optic has read gives this period's end date, so none is stated` : 'Period labels unavailable'));
     out.annual_period_labels = (st.annual || []).map(words);
     out.quarterly_period_labels = (st.quarterly || []).map(words);
     if (st.basis) out.accounting_basis = st.basis;
+    out.annual_periods = (fin.annual_periods || []).map((_, i) => endOf((st.annual || [])[i]));
+    out.quarterly_periods = (fin.quarterly_periods || []).map((_, i) => endOf((st.quarterly || [])[i]));
+    const basis = fin.quarterly_cash_basis;
+    if (basis && basis.fiscal_year) out.quarterly_cash_basis = { ...basis, fiscal_year: endOf((st.annual || [])[(fin.annual_periods || []).indexOf(basis.fiscal_year)]) };
+  } else {
+    delete out.annual_periods; delete out.quarterly_periods;
+    if (fin.quarterly_cash_basis) out.quarterly_cash_basis = { ...fin.quarterly_cash_basis, fiscal_year: null };
   }
   return { ...c, financials: out };
 }
