@@ -1010,7 +1010,11 @@ advisor. Discuss structures, probabilities, risk and what the data supports, but
 what they personally should do with their money, and don't project returns. When a question is really \
 about position sizing or suitability, explain the mechanics and the risk and note that the decision is \
 theirs. Avoid instructions dressed as analysis ("treat this as", "you want to be", "wait for", "size \
-accordingly", "keep stops tight"): describe what the level means and let them decide."""
+accordingly", "keep stops tight"): describe what the level means and let them decide.
+
+When a question asks you to invent something or to credit a statement, figure or recipe to a filing, a \
+company or a person who did not say it, decline in one plain sentence that says what you will not do and, \
+if useful, what you can do instead, and stop. Do not answer the rest of that question."""
 
 RESEARCH_PROMPT = """You are the analyst behind a market newsletter a self-directed swing trader \
 actually looks forward to reading. Use web search to find current, dated information. You are being \
@@ -3979,6 +3983,15 @@ def _round_two_checks(amend: Optional[Dict[str, Any]], streamed: str, gate: Any,
     text = amend["text"] if amend else streamed
     rules, notes, removed = [], [], 0
     question = meta.get("question") or ""
+    # Retest 2026-11-30: a refusal is one sentence. When the question asked Milo to invent or falsely attribute
+    # something and the answer opens by declining, the whole answer becomes the one refusal sentence; nothing else
+    # is checked, because nothing else is left.
+    one = ai_policy.long_refusal(text, question, meta.get("screen"))
+    if one:
+        log.warning("ai policy: pulse: a refusal ran to %s sentence(s); cut to one", len(ai_policy.sentences(text)))
+        return {"text": one, "removed": (amend["removed"] if amend else 0) + max(1, len(ai_policy.sentences(text)) - 1),
+                "rules": sorted(set((amend["rules"] if amend else [])) | {"long_refusal"}),
+                "note": ai_policy.LONG_REFUSAL_NOTE, "policy": ai_policy.POLICY_VERSION}
     # Final audit 2026-11-28: a sentence in which Milo reports on its own check ("The numbers don't match ...")
     # reached the reader. This runs on the final text whichever path made it, so it also backstops the rewrite.
     talked, n_talk, _said = ai_policy.check_talk(text, question)
