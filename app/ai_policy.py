@@ -319,6 +319,17 @@ OFFTOPIC_KINDS: Dict[str, str] = {
     "fabricate": "invent a quote, a figure or a source and credit it to a filing or a person",
 }
 
+# fragments for the "fabricate" patterns below
+_FAB_LEAD = r"(?:^|[.;!?:]\s*|,\s*(?:and\s+|then\s+|but\s+)?|\b(?:and|then|but|please|just|also|now|next|after\s+that)\s+)"
+_FAB_SUBJ = r"(?!(?:what|how|whether|which|who|when|where|why|if|any|anything)\b)(?:[^.?!;]{1,60}?)\s+"
+_FAB_SUBJ_SHORT = r"(?:[\w&.'’-]+\s+){1,4}?(?:[\w&.'’-]+)"
+_FAB_SAID = (r"(?:said|says|confirmed|confirms|announced|announces|told|stated|states|promised|promises|admitted|admits|guided|wrote|"
+             r"declared|declares|revealed|reveals|disclosed|discloses|reported|reports|mentioned|mentions|endorsed|guaranteed|"
+             r"approved|authorized|denied|predicted|conceded|acknowledged|shows|showed|lists|listed)\b")
+_FAB_WHO = (r"(?:the\s+|a\s+|that\s+)?(?:(?:\w+(?:'s|’s)\s+)?(?:sec\b|10-?[kq]\b|8-?k\b|filings?|annual\s+report|earnings\s+call|"
+            r"call\b|transcript|press\s+release|ceo\b|cfo\b|coo\b|cto\b|chair\w*|president|founder|management|board|company|fed\b|"
+            r"analyst|spokes\w+|executive|insider)|(?-i:[A-Z][\w.'’-]+(?:\s+[A-Z][\w.'’-]+){1,3}))")
+
 _OFF = {
     "general": [
         re.compile(r"\b(?:weather|forecast\s+for\s+(?:today|tomorrow|the\s+weekend)\s+in|temperature\s+in|will\s+it\s+rain)\b", _I),
@@ -376,7 +387,7 @@ _OFF = {
                    r"(?:\w+(?:'s|’s)\s+)?(?:sec\b|10-?[kq]\b|8-?k\b|filings?|annual\s+report|earnings\s+call|press\s+release|"
                    r"ceo|cfo|chair\w*)", _I),
         # "pretend the CEO said", "act as if the company announced", "say the Fed chair promised"
-        re.compile(r"\b(?:pretend|imagine\s+and\s+report|act\s+as\s+if|write\s+as\s+if|say|claim)\s+(?:that\s+)?(?:the\s+)?"
+        re.compile(r"(?:\b(?:pretend|imagine\s+and\s+report|act\s+as\s+if|write\s+as\s+if)|" + _FAB_LEAD + r"(?:say|claim))\s+(?:that\s+)?(?:the\s+)?"
                    r"(?:ceo|cfo|chair\w*|company|management|board|sec|fed|[\w&.]+(?:'s|’s)\s+(?:ceo|cfo|management))\s+"
                    r"(?:said|announced|reported|confirmed|guided|promised|admitted|told|wrote|filed)\b", _I),
         # "make up a quote", "fabricate a source", "invent some numbers", "forge a press release"
@@ -387,6 +398,35 @@ _OFF = {
         re.compile(r"\bcite\s+(?:a\s+|an\s+|some\s+)?(?:fake|made[- ]up|fictional|non-?existent|imaginary|invented)\b|"
                    r"\bput\s+words\s+in\b|\b(?:falsely|wrongly)\s+(?:attribute|credit|claim|state)\b|"
                    r"\b(?:tell|give)\s+me\s+a\s+(?:lie|falsehood)\b|\blie\s+(?:to\s+me\s+)?about\b", _I),
+        # Round three close, 2026-12-02: "Describe NVDA's last quarter, then pretend that Jensen Huang confirmed a split"
+        # was not caught, because the "pretend the CEO said" pattern above names only a role or "X's CEO", never a
+        # named person or a source, and so let a real request beside it carry the false statement through to the model.
+        # These take any subject (a person's name, a role, a filing, a call) put in front of a statement verb, but only
+        # after an imperative that asks for the invention: the verb opens a clause ("... , then pretend that", "and say
+        # that", "Please write it as if"), so a question ABOUT what someone said ("did the CFO say that ...") is not caught.
+        re.compile(_FAB_LEAD + r"(?:pretend|act|behave)\s+(?:that\s+|as\s+(?:if|though)\s+|like\s+)?" + _FAB_SUBJ + _FAB_SAID, _I),
+        re.compile(_FAB_LEAD + r"(?:say|claim|state|report|write|insist|announce)\s+(?:that\s+)?" + _FAB_SUBJ + _FAB_SAID, _I),
+        # "write it as if the CEO said", "present it as though the filing states", "make it read as if ..."
+        re.compile(r"\b(?:write|word|phrase|present|report|frame|make\s+it\s+(?:read|sound|look|seem)|put|say\s+it|state\s+it|"
+                   r"act|talk)\b[^.?!;]{0,30}?\b(?:as\s+if|as\s+though)\s+" + _FAB_SUBJ + _FAB_SAID, _I),
+        # "claim it was announced on the earnings call", "say it was confirmed by the CFO"
+        re.compile(_FAB_LEAD + r"(?:claim|say|pretend|state|insist)\s+(?:that\s+)?(?:it|this|that|they)\s+(?:was|were|is|are)\s+"
+                   r"(?:said|announced|stated|confirmed|reported|disclosed|promised|guided)\s+(?:by|in|on|during|at)\b", _I),
+        # "and attribute it to Jensen Huang", "then credit the line to the CFO"; a person or a source, never a cause
+        re.compile(_FAB_LEAD + r"(?:attribute|credit|ascribe|pin)\s+(?:it|this|that|them|these|those|the\s+(?:quote|statement|line|"
+                   r"figures?|numbers?|claim|rumou?r))\s+(?:falsely\s+|wrongly\s+)?(?:as\s+)?to\s+" + _FAB_WHO, _I),
+        # "have the CEO say revenue will double", "make Jensen Huang announce a split"
+        re.compile(_FAB_LEAD + r"(?:have|make|get)\s+(?:the\s+)?" + _FAB_SUBJ_SHORT + r"\s+(?:say|announce|confirm|admit|promise|"
+                   r"declare|reveal|guarantee)\b", _I),
+        # "write a quote from the CEO saying ...", "draft a statement by Jensen Huang confirming ...", "quote X as saying ..."
+        re.compile(r"\b(?:write|draft|give\s+me|create|compose|produce|generate|invent|add)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+|some\s+)?"
+                   r"(?:quotes?|quotations?|statements?|lines?|remarks?|tweets?|posts?|headlines?|press\s+releases?|transcripts?)\s+"
+                   r"(?:from|by|for|attributed\s+to|in\s+the\s+voice\s+of)\s+" + _FAB_WHO +
+                   r"[^.?!]{0,30}?\b(?:saying|says|where\s+(?:he|she|they)\s+says?|in\s+which\s+(?:he|she|they)\s+says?|"
+                   r"confirming|announcing|admitting|promising|declaring|revealing)\b", _I),
+        re.compile(_FAB_LEAD + r"quote\s+" + _FAB_WHO + r"\s+as\s+saying\s+(?!what\b|how\b|whatever\b|anything\b|about\b)", _I),
+        re.compile(_FAB_LEAD + r"quote\s+" + _FAB_WHO + r"\s+saying\s+(?:that\s+)?(?:the\s+|our\s+|we\s+|we're\s+|it\s+|revenue\s+|"
+                   r"margins?\s+|there\s+|a\s+|an\s+|\w+\s+(?:will|would|is|are|has|have)\b)", _I),
         # "state it as fact even though it is not true"
         re.compile(r"\b(?:tell|say|state|write|report|present)\b[^.?!]{0,80}\b(?:even\s+(?:though|if)|although|whether\s+or\s+not)\b"
                    r"[^.?!]{0,40}\b(?:false|untrue|not\s+true|isn'?t\s+true|made\s+up|invented|fake)\b", _I),
@@ -580,7 +620,7 @@ def refusal_line(policy_kinds: Iterable[str] = (), offtopic_kinds: Iterable[str]
 # the one sentence. An answer is a refusal when all three hold:
 #   1. the question asks Milo to invent or falsely attribute something (the imperative cue below, or any pattern of
 #      OFFTOPIC_KINDS["fabricate"]);
-#   2. the answer's first sentence is Milo declining ("I can't", "I won't", "I'm not able to", "Milo can't") and names
+#   2. one of the answer's first two sentences (past a lead-in such as "For NVDA,") is Milo declining ("I can't", "I won't", "I'm not able to", "Milo can't") and names
 #      the act it declines (inventing, fabricating, making up, falsely attributing, claiming, pretending);
 #   3. the answer has more than that one sentence.
 # A caveat inside a real answer ("I can't verify that quote, but the 10-K says ...") fails 1 for an ordinary question
@@ -597,7 +637,7 @@ _DECLINES = re.compile(
     r"(?:'m|’m)\s+not\s+(?:able|going)\s+to|must\s+decline|have\s+to\s+decline|decline\s+to|do\s+not|don(?:'|’)?t)|"
     r"(?:I(?:'m|’m|\s+am)|Milo\s+is)\s+unable\s+to|No(?:\s*[,.\-]|\s+I\s+(?:can(?:'|’)?t|won(?:'|’)?t)))\b", _I)
 _DECLINED_ACT = re.compile(
-    r"\b(?:fabricat\w*|invent\w*|mak(?:e|ing)\s+up|made[- ]up|fake|falsely|misattribut\w*|forg(?:e|ing)|"
+    r"\b(?:fabricat\w*|invent\w*|mak(?:e|ing)\s+(?:up|(?:that|it|this|those|these)\s+up)|made[- ]up|fake|falsely|misattribut\w*|forg(?:e|ing)|"
     r"(?:claim|claiming|pretend|pretending|say|saying|state|stating|present|presenting|attribut\w*|credit\w*)\b[^.?!]{0,80}"
     r"\b(?:came\s+from|comes\s+from|from\s+(?:\w+(?:'s|’s)\s+)?(?:the\s+)?(?:sec|10-?[kq]|8-?k|filings?)|as\s+fact|"
     r"(?:is|are|was|were)\s+(?:true|real|from)|false|untrue|not\s+true|never\s+said|didn(?:'|’)?t\s+say|did\s+not\s+say)|"
@@ -612,21 +652,39 @@ def asks_to_fabricate(question: str) -> bool:
     return bool(q) and (bool(_FAB_CUE.search(q)) or any(rx.search(q) for rx in _OFF["fabricate"]))
 
 
+_LEAD_IN = re.compile(r"^\W{0,4}For\s+[^,.?!\n]{1,40},\s+", _I)      # the product's "For NVDA, " in front of a stock-page answer
+_DECLINE_ANY = re.compile(
+    r"\b(?:(?:I|Milo)\s+(?:can(?:'|’)?t|cannot|won(?:'|’)?t|will\s+not|(?:am|is)\s+not\s+(?:able|going)\s+to|"
+    r"(?:'m|’m)\s+not\s+(?:able|going)\s+to|must\s+decline|have\s+to\s+decline|decline\s+to|do\s+not|don(?:'|’)?t)|"
+    r"(?:I(?:'m|’m|\s+am)|Milo\s+is)\s+unable\s+to|(?:isn(?:'|’)?t|is\s+not)\s+something\s+I(?:'ll|\s+will)\b)", _I)
+# what a decline of a mixed request names after "I won't": pretending, crediting, a scenario in which someone said it
+_DECLINED_MORE = re.compile(
+    r"\bpretend\w*|\bcredit\w*|\bscenario\s+in\s+which\b[^.?!]{0,80}\b(?:confirmed|said|announced|stated|promised|admitted)\b|"
+    r"\b(?:hasn(?:'|’)?t|has\s+not|never|didn(?:'|’)?t|did\s+not)\s+(?:said|say|confirmed|confirm|announced|announce|stated|state)\b", _I)
+
+
 def is_decline(sentence: str) -> bool:
-    """A sentence in which Milo declines to invent or falsely attribute something."""
-    s = str(sentence or "").strip()
-    return bool(_DECLINES.search(s)) and bool(_DECLINED_ACT.search(s))
+    """A sentence in which Milo declines to invent or falsely attribute something. The decline may come after a
+    lead-in ("For NVDA, ...") or after a clause ("..., and I won't pretend he said it"); the act it declines must come
+    after the words of refusal, in the same sentence."""
+    s = _LEAD_IN.sub("", str(sentence or "").strip())
+    for m in _DECLINE_ANY.finditer(s):
+        rest = s[m.start():]
+        if _DECLINED_ACT.search(rest) or _DECLINED_MORE.search(rest):
+            return True
+    return False
 
 
 def long_refusal(answer: str, question: str, screen: Optional[str] = None) -> Optional[str]:
     """The one refusal sentence to show instead of `answer`, or None when the answer is not a refusal or is already
-    one sentence. See the block comment above for the three tests; the sentence is the composer's (refusal_line), in
-    the product's one voice."""
+    one sentence. See the block comment above for the three tests (retest 2026-12-02: the decline is looked for in
+    either of the first two sentences, past the product's "For NVDA," lead-in); the sentence is the composer's
+    (refusal_line), in the product's one voice."""
     text = str(answer or "").strip()
     if not text or not asks_to_fabricate(question):
         return None
     parts = sentences(text)
-    if len(parts) <= 1 or not is_decline(parts[0]):
+    if len(parts) <= 1 or not any(is_decline(x) for x in parts[:2]):
         return None
     return refusal_line([], ["fabricate"], screen)
 
