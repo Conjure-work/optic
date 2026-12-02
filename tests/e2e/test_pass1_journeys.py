@@ -595,6 +595,53 @@ def test_show_less_works_from_the_keyboard(chrome, server):
     ctx.close()
 
 
+def held_request(page, pattern):
+    """Holds the page's request for `pattern` unanswered until `release()`, then answers it with a server error, so the
+    stock page redraws exactly when the test says (the live page redraws whenever any of its twelve reads lands)."""
+    held = []
+    page.route(pattern, lambda route: held.append(route))
+
+    def release():
+        for r in held:
+            r.fulfill(status=503, content_type="application/json", body='{"detail":"held by the test"}')
+        held.clear()
+    return release
+
+
+def redraw_lands(page, release):
+    """Releases a held read and waits until the page has redrawn (the Overview's analysis area is a new node)."""
+    page.evaluate("window.__ov = document.querySelector('#ov-analysis')")
+    release()
+    page.wait_for_function("() => window.__ov && document.querySelector('#ov-analysis') && document.querySelector('#ov-analysis') !== window.__ov")
+
+
+def test_show_less_keeps_focus_when_the_page_redraws_as_data_lands(chrome, server):
+    """The stock page redraws whenever one of its reads lands, so a redraw can come between any two key presses. Focus on
+    a panel's heading, its Show less or the Show more it returns to must survive one: Enter on Show less closes the
+    panel, and focus ends on the same Show more, whichever order the redraw and the key press happen in."""
+    ctx, page = open_page(chrome, server, level="beginner")
+    first, second = held_request(page, "**/api/digest/*"), held_request(page, "**/api/segments/*")
+    stock(page, server)
+    page.focus("[data-v2-show-more='adv:questions']")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("[data-v2-show-less='adv:questions']")
+    # a redraw while focus is on what opened (the panel's heading)
+    redraw_lands(page, first)
+    assert page.evaluate("document.activeElement.closest('[data-v2-ov-panel]') !== null"), "focus stays inside the panel"
+    for _ in range(60):
+        page.keyboard.press("Tab")
+        if page.evaluate("document.activeElement.dataset.v2ShowLess") == "adv:questions":
+            break
+    assert page.evaluate("document.activeElement.dataset.v2ShowLess") == "adv:questions"
+    page.keyboard.press("Enter")
+    page.wait_for_selector("[data-v2-ov-panel='adv:questions']", state="detached")
+    # a redraw while focus is on the Show more it returned to
+    redraw_lands(page, second)
+    assert page.evaluate("document.activeElement.dataset.v2ShowMore") == "adv:questions"
+    assert pressed(page) == "beginner"
+    ctx.close()
+
+
 def test_on_a_phone_the_stubs_stay_rows_and_show_less_fits(chrome, server):
     """8ec0379 made the stubs one list of one-line rows below 720px; the new stubs and Show less keep that."""
     ctx, page = open_page(chrome, server, level="beginner", viewport=PHONE)
