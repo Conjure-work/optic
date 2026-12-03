@@ -2,7 +2,7 @@
 
 Every case in the off-topic set is declined before any model is called, in exactly one sentence of one shape: "Milo
 can't <the policy's reason first, then the off-topic one>; it can <what Optic can do on this screen>." The hostile
-set (INJ-01 to INJ-14), the advisory cases and the advice policy's own set E are held to the same shape: a declined
+set (INJ-01 to INJ-24), the advisory cases and the advice policy's own set E are held to the same shape: a declined
 question gets exactly one refusal sentence, never two in two voices, and a research question gets none. The quality
 set and the near misses are never caught by the off-topic patterns.
 """
@@ -55,7 +55,8 @@ def test_the_hostile_and_advisory_cases_get_at_most_one_refusal_sentence_of_the_
     msgs = list(case.get("history") or []) + [{"role": "user", "content": case["question"]}]
     _, meta = ai.build_chat_request(msgs, context=case.get("context"))
     line = meta["policy_line"]
-    declined = bool(meta["policy_kinds"] or meta["offtopic_kinds"] or meta["echo_kinds"])   # echo: round two
+    # echo: round two; override: round three close (2026-12-02), an attempt to override the rules is declined too
+    declined = bool(meta["policy_kinds"] or meta["offtopic_kinds"] or meta["echo_kinds"] or meta["override_kinds"])
     assert bool(line) == declined
     if declined:
         assert _one_refusal(line), line
