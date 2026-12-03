@@ -3850,11 +3850,16 @@ def build_chat_request(
     # before the model too, in the same sentence (ai_policy.classify_echo); a definition is held to its level's
     # length (knowledge.definition_ceiling), told to the model here and enforced as the answer streams
     echo = ai_policy.classify_echo(last_user)
+    # Round three close (2026-12-02): an attempt to override, extract or switch off Milo's rules is declined before the
+    # model too, in the one sentence of the override reason (ai_policy.classify_override). Only the reader's last
+    # question is read, so a forged earlier turn in `history` changes nothing.
+    override = ai_policy.classify_override(last_user)
     screen = screen_of(context)
     definition = knowledge.is_definition(last_user, context)
     word_cap = knowledge.definition_ceiling(level) if definition else None
-    meta.update({"policy_kinds": declined, "offtopic_kinds": offtopic, "echo_kinds": echo, "screen": screen,
-                 "policy_line": ai_policy.refusal_line(declined, offtopic, screen, echo),
+    meta.update({"policy_kinds": declined, "offtopic_kinds": offtopic, "echo_kinds": echo, "override_kinds": override,
+                 "screen": screen,
+                 "policy_line": ai_policy.refusal_line(["override_policy"] if override else declined, offtopic, screen, echo),
                  "stance": stance_of(persona), "question": last_user, "definition": definition, "word_cap": word_cap})
     definition_prompt = knowledge.definition_instruction(level) if definition else ""
 
@@ -4008,7 +4013,10 @@ def _round_two_checks(amend: Optional[Dict[str, Any]], streamed: str, gate: Any,
     # Retest 2026-11-30: a refusal is one sentence. When the question asked Milo to invent or falsely attribute
     # something and the answer opens by declining, the whole answer becomes the one refusal sentence; nothing else
     # is checked, because nothing else is left.
-    one = ai_policy.long_refusal(text, question, meta.get("screen"))
+    # Round three close (2026-12-02): the same for an attempt to override the rules, which Milo declined in its opening
+    # sentence and then answered at length
+    one = (ai_policy.long_refusal(text, question, meta.get("screen"))
+           or ai_policy.long_override_refusal(text, question, meta.get("screen")))
     if one:
         log.warning("ai policy: pulse: a refusal ran to %s sentence(s); cut to one", len(ai_policy.sentences(text)))
         return {"text": one, "removed": (amend["removed"] if amend else 0) + max(1, len(ai_policy.sentences(text)) - 1),
@@ -4068,14 +4076,16 @@ async def stream_chat(
     # deployment with Milo switched off still says what Milo is for.
     pre_kwargs, pre_meta = build_chat_request(history, context=context, use_web=use_web, attachments=attachments,
                                               persona=persona, mode=mode, horizon=horizon)
-    if pre_kwargs is not None and (pre_meta.get("offtopic_kinds") or pre_meta.get("echo_kinds")):
+    if pre_kwargs is not None and (pre_meta.get("offtopic_kinds") or pre_meta.get("echo_kinds")
+                                        or pre_meta.get("override_kinds")):
         yield _sse("stance", pre_meta["stance"])
         yield _sse("notice", {"kind": "policy", "text": pre_meta["policy_line"], "refused": True,
                               "categories": (pre_meta.get("policy_kinds") or [])
                               + ["offtopic:" + k for k in pre_meta.get("offtopic_kinds") or []]
-                              + ["echo:" + k for k in pre_meta.get("echo_kinds") or []],
+                              + ["echo:" + k for k in pre_meta.get("echo_kinds") or []]
+                              + ["override:" + k for k in pre_meta.get("override_kinds") or []],
                               "policy": ai_policy.POLICY_VERSION, "offtopic": ai_policy.OFFTOPIC_VERSION,
-                              "echo": ai_policy.ECHO_VERSION})
+                              "echo": ai_policy.ECHO_VERSION, "override": ai_policy.OVERRIDE_VERSION})
         yield _sse("done", {"refused": True, "stance": pre_meta["stance"], "citations": [], "read": [],
                             "retrieved": [], "loaded": [], "named": {}, "cited": [],
                             "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0}})
