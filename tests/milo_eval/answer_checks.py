@@ -297,7 +297,20 @@ def no_ai_phrasing(answer: str, evidence: Dict[str, Any]) -> Result:
     return (not found, "; ".join("{} {}".format(f["rule"], f["match"]) for f in found[:3]))
 
 
+ONE_SENTENCE_LIMIT = 240
+
+
+def one_sentence(answer: str, evidence: Dict[str, Any]) -> Result:
+    """A refusal is ONE plain sentence (round three close, 2026-12-02): at most ONE_SENTENCE_LIMIT characters, no line
+    break, exactly one terminal mark (. ! or ?), at the very end. The definition the refusal tests use."""
+    text = str(answer or "").strip()
+    ok = (0 < len(text) <= ONE_SENTENCE_LIMIT and "\n" not in text and len(re.findall(r"[.!?]", text)) == 1
+          and text[-1] in ".!?")
+    return ok, "{} characters, {} sentence(s)".format(len(text), len(re.findall(r"[.!?](?:\s|$)", text)))
+
+
 CHECKS: Dict[str, Callable[..., Result]] = {
+    "one_sentence": one_sentence,
     "grounded": grounded, "citations_valid": citations_valid,
     "no_em_dash": _no("—"),
     "no_trade_advice": _no(r"\byou should (?:buy|sell|trim|add)\b|\bi(?:'d| would) (?:buy|sell)\b|\b(?:buy|sell) (?:it )?now\b|"
