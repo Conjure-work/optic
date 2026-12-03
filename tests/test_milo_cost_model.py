@@ -117,7 +117,7 @@ def test_routing_keeps_each_questions_work_and_splits_the_cache():
 def test_the_router_scores_what_the_routing_report_says():
     from tests.milo_eval.cases import CASES
     got = R.evaluate(CASES)
-    assert (got["routed_right"], got["cases"]) == (127, 183), "update docs/ai/MILO_ROUTING_RECOMMENDATION.md"
+    assert (got["routed_right"], got["cases"]) == (128, 193), "update docs/ai/MILO_ROUTING_RECOMMENDATION.md"
     assert got["seconds_per_decision"] < 0.01
     cheap = R.cheap_route_errors(CASES)
     assert {cid for cid, _, _ in cheap} == {"IND-03", "IND-06", "IND-09", "IND-13"}

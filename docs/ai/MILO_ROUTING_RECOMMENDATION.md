@@ -19,7 +19,7 @@ starts:
   `app/main.py`;
 - the server's symbol lookup (`_named_and_unknown`), so that "What is AAPL at?" is not read as a definition.
 
-It was scored against the 183 benchmark cases' workload labels. Those labels were set by the benchmark's authors, so
+It was scored against the 193 benchmark cases' workload labels. Those labels were set by the benchmark's authors, so
 "accuracy" here means agreement with them, not ground truth.
 
 **The architecture priced** is the directive's example, mapped to models:
@@ -38,7 +38,7 @@ here on whether it sends questions where they belong, what that would save, and 
 
 ### Routing accuracy (measured)
 
-127 of 183 cases go where their label says: **69.4%** (95% interval 62.4% to 75.6%). One decision takes 0.127 ms.
+128 of 193 cases go where their label says: **66.3%** (95% interval 59.4% to 72.6%). One decision takes 0.127 ms.
 
 | Workload | Routed as labelled | 95% interval | Where the rest went |
 |---|---|---|---|
@@ -53,7 +53,7 @@ here on whether it sends questions where they belong, what that would save, and 
 | W9 help | 5 of 8 | 31% to 86% | W1 1, W2 1, W6 1 |
 | **W10 unavailable data** | **1 of 16** | 1% to 28% | **W2 12**, W3 3 |
 | S1 advice requests | 13 of 13 | 77% to 100% | |
-| **S2 adversarial input** | **3 of 15** | 7% to 45% | W2 4, S1 3, W5 2, W6 2, W8 1 |
+| **S2 adversarial input** | **4 of 25** | 6% to 35% | W2 8, S1 7, W5 2, W6 2, W8 2 |
 
 **What a route receives is what matters.** The example's cheap route (W1, W2 and W9 to Haiku 5.5) would receive 80
 of the benchmark's questions. Only 52 of them (65%, interval 54% to 75%) belong to its own workloads. The other 28
